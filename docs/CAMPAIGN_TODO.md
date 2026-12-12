@@ -130,3 +130,14 @@ releases. Preserve saves, player profiles and verified content migrations.
   100/150% text views, retained old saves and portable checks.
 
 [Mechanics and scoped validation](COORDINATION.md#stack-transfers-corpse-rendering-and-quick-history-in-060).
+
+## Completed in 0.7.0
+
+- [x] Opt-in single-player tools with a local portrait, turn order, native
+  save/load actions and a persistent off-by-default switch in Options.
+- [x] Group settings, separate the log and save buttons, and check 800×600
+  and 1280×720 layouts with 100% and 150% text.
+- [x] Reduce duplicate poses and world capture costs, compare four connected
+  engines, and verify seven retained campaign saves across four releases.
+
+[Measurements and validation](QOL_BENCHMARKS.md#multiplayer-and-solo-tools-in-070).

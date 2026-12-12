@@ -515,6 +515,7 @@ void main_loop(void)
                         break;
                     }
                     case SDL_SCANCODE_F10:
+                        if (coop_runtime_phase() != COOP_RUNTIME_OFF) break;
                         intgame_toggle_interface();
                         tig_debug_printf("iso_redraw...");
                         iso_redraw();
@@ -531,6 +532,7 @@ void main_loop(void)
                         }
                         break;
                     case SDL_SCANCODE_F7:
+                        if (coop_runtime_phase() != COOP_RUNTIME_OFF) break;
                         if (!critter_is_dead(player_get_local_pc_obj())) {
                             if (wmap_ui_is_created()) {
                                 wmap_ui_close();
@@ -552,6 +554,7 @@ void main_loop(void)
                         }
                         break;
                     case SDL_SCANCODE_F8:
+                        if (coop_runtime_phase() != COOP_RUNTIME_OFF) break;
                         mainmenu_ui_feedback_loading();
                         sub_543220();
                         mainmenu_ui_feedback_loading_completed();

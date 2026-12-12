@@ -9,6 +9,28 @@ Keep `arcmp-ui.cfg`, `arcmp-play.cfg` and `arcmp-player-*.cfg` for panel layouts
 transparency, personal controls, junk marks,
 extra actions and quest notes.
 
+## Playing solo
+
+Start or load a single-player game normally. Choose **Options → Playability
+settings → General → Single-player extras** before loading or during play.
+In Polish, choose **Opcje → Ustawienia rozgrywki → Ogólne → Dodatki w grze solo**.
+Click the first row to turn it on or off. The switch starts off and persists
+in `arcmp-play.cfg`. Changing it leaves multiplayer enabled for everyone.
+
+With extras on, **F11** opens the log, **B** opens the tools, **Left Alt** shows
+labels, and the wheel and middle mouse button zoom and pan the map. Click
+your portrait to focus or target yourself. The turn strip offers Settings,
+combat timing and End turn. The original companion controls stay available.
+Your solo portrait has its own saved position and size.
+
+The two save icons use **F7** to write the native Auto-Save slot and **F8** to
+load the last native save, which can be a manual save. The three-copy quick
+history, load votes, pings, party chat, shared possessions and host autosaves
+belong to co-op. Language, display, text size and the spell-loop sound switch
+remain independent of the solo toggle.
+
+## Interface and tools
+
 **Playability tools:** F11 opens the combat log; B opens searchable Items, Actions,
 Quests, Craft and Settings. Tap Left Alt for interaction labels, Backslash for
 a multiplayer ping, and Grave/backtick for the extra action bar. The native
@@ -24,15 +46,15 @@ this personal setting.
 **HUD and portrait controls:** the journal-and-sword button shows/hides the log; **UI** beside it
 enables move/resize handles. Two adjacent icons now provide **Quick save**
 (journal and quill) and **Quick load** (open ledger and return arrow). Hover for
-help and the F9/F10 shortcuts. Their strip retains its saved position and opacity.
+help. In co-op the shortcuts are F9 and F10. Their strip retains its saved position and opacity.
 Saved layouts and individual transparency are in
-B → Settings. Enemy turn-order portraits accept attacks and targeted abilities;
+B → Settings → HUD layout. Enemy turn-order portraits accept attacks and targeted abilities;
 right-click focuses them. [Layout and targeting controls](PROTOCOL58_FEATURES.md).
 
 **UI polish:** previews and hover help use compact cards; the turn strip fits
 the roster, and the log leaves more world visible. Narrow action rows use icons
 with full names on hover. Saved custom layouts stay in place; use
-**B → Settings → Reset HUD positions and sizes** to adopt the new defaults.
+**B → Settings → HUD layout → Reset HUD positions and sizes** to adopt the new defaults.
 [Before/after and details](UI_POLISH.md).
 
 **Protocol 59 QoL update:** update every player together. Campaign saves and
@@ -45,7 +67,7 @@ also finds the data beside the executable. An existing game-data working
 directory takes precedence, so separate development runtimes continue to work.
 The game reports missing data before starting if neither folder contains it.
 
-Choose your personal language in **B → Settings** or **Options → Audio**, then
+Choose your personal language in **B → Settings → General** or **Options → Audio**, then
 restart. Mixed English/Polish parties use the same gameplay data. Polish assets
 are a separate presentation pack; see [language setup](LOCALIZATION.md).
 Hover over looted bodies or containers to see **Empty / Pusto**.
@@ -147,7 +169,7 @@ pause everyone. **Pause** changes turn-based/real-time timing (the host controls
 it in multiplayer). If controls appear frozen, check F12 for a vote or missing owner.
 
 **Shared keys and story items:** the host chooses **Current map** or **8 tiles**
-in **B → Settings**. Current map is the default; eight tiles requires the holder
+in **B → Settings → Multiplayer**. Current map is the default; eight tiles requires the holder
 to be nearby. Keys (including native key rings) and eligible story-item checks
 use that policy. Handing over or consuming a shared item removes the actual
 instance from its holder; it does not create a copy. Ordinary gear checks,
@@ -183,7 +205,7 @@ the host. Choose **F12 → Autosaves** or the **Autosaves** button in the save
 browser to select the newest copy directly; manual shared saves
 retain a copy on each participant. Preferences persist across launches.
 
-F12's status and **B → Settings → Automatic-save status** show the next
+F12's status and **B → Settings → Multiplayer → Automatic-save status** show the next
 periodic save and the last automatic-save time. If a save is due, they explain
 whether a menu, conversation, combat or synchronizing action is delaying it.
 Close menus and let actions settle to allow the pending save. Time counts during
@@ -195,7 +217,7 @@ Travel autosaves capture the departure location after actions have settled,
 before the old map is unloaded or world travel starts. Loading one returns to
 the departure map without automatically repeating the saved transition.
 
-In **B → Settings**, automatic turn-based triggers cover a spotted enemy,
+In **B → Settings → Combat**, automatic turn-based triggers cover a spotted enemy,
 critical health, incapacitation and a broken weapon. Set their radius to
 **5–40 tiles** from a player character (default 20). In co-op the host sets this
 shared policy. These events enter the native turn sequence without freezing
@@ -205,9 +227,9 @@ Status gains and endings appear above affected characters using the original
 floating-text renderer, including conditions outside combat. Text is translated
 locally and expires normally. **Critical-hit screen shake** briefly moves only
 the world when your character receives a damaging critical hit. Turn it off in
-**B → Settings**; each player has their own saved choice.
+**B → Settings → General**. Each player has their own saved choice.
 
-**Mute looping spell sounds**, also in **B → Settings**, silences persistent
+**Mute looping spell sounds**, also in **B → Settings → General**, silences persistent
 spell loops, the four elemental attribute buffs, Tempus Fugit and the familiar's
 repeating wing sound. Ordinary casting, hits, other creature sounds, ambience,
 dialogue and music remain audible. This is a personal choice, saved across

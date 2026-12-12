@@ -291,6 +291,12 @@ static int64_t obj_handle_requested;
  * 0x6036F8
  */
 static bool obj_pool_initialized;
+static uint64_t pool_generation;
+
+uint64_t obj_pool_generation(void)
+{
+    return pool_generation;
+}
 
 /**
  * Initializes the obj pool system.
@@ -319,6 +325,7 @@ void obj_pool_init(int size, bool editor)
     // Allocate the first bucket immediately so the pool is usable right away.
     obj_pool_buckets[0] = (unsigned char*)MALLOC(obj_pool_bucket_byte_size);
     obj_pool_num_buckets = 1;
+    pool_generation++;
     obj_pool_num_objects = 0;
 
     // Allocate stack of free indices.
@@ -430,6 +437,7 @@ void* obj_pool_allocate(int64_t* obj_ptr)
         }
     }
 
+    pool_generation++;
     return object;
 }
 
@@ -472,6 +480,7 @@ void obj_pool_unlock(int64_t obj)
 void obj_pool_deallocate(int64_t obj)
 {
     release_index(index_from_handle(obj));
+    pool_generation++;
 }
 
 /**

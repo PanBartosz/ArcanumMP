@@ -213,7 +213,7 @@ bool coop_view_zoom_set(int percent, int x, int y)
 }
 bool coop_view_wheel(TigMessage* message)
 {
-    if (message->type != TIG_MESSAGE_MOUSE || message->data.mouse.event != TIG_MESSAGE_MOUSE_WHEEL
+    if (message->type != TIG_MESSAGE_MOUSE || message->data.mouse.event != TIG_MESSAGE_MOUSE_WHEEL || !coop_play_enabled()
         || !message->data.mouse.dy || !intgame_interface_is_visible() || mainmenu_ui_is_active()
         || intgame_map_pan_active()) return false;
     IntgameMode mode = intgame_mode_get();

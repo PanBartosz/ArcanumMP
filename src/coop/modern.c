@@ -12,6 +12,7 @@
 #include "game/combat.h"
 #include "game/critter.h"
 #include "game/gamelib.h"
+#include "game/hrp.h"
 #include "game/item.h"
 #include "game/location.h"
 #include "game/map.h"
@@ -32,7 +33,7 @@ enum { HISTORY = COOP_PLAY_HISTORY, EVENT_BYTES = COOP_PLAY_EVENT_BYTES };
 static PlayEvent history[HISTORY];
 static uint32_t next = 1, first = 1;
 static bool prefs_loaded;
-static int prefs[PLAY_PREF_COUNT] = {100, 0, 1, 0, 1, 1, 0, 550, 0, 5, 1, 20, 1, 0, 1, 0};
+static int prefs[PLAY_PREF_COUNT] = {100, 0, 1, 0, 1, 1, 0, 550, 0, 5, 1, 20, 1, 0, 1, 0, 0};
 static tig_font_handle_t fonts[MM_COLOR_COUNT], chrome_fonts[MM_COLOR_COUNT];
 static CoopSession* network;
 static uint32_t network_epoch, cursors[4], sent_policy[4];
@@ -129,6 +130,10 @@ static bool prefs_save(void)
     return good && SDL_RenamePath("arcmp-play.cfg.tmp","arcmp-play.cfg");
 }
 int coop_play_pref(unsigned i) { prefs_load(); return i<PLAY_PREF_COUNT ? prefs[i] : 0; }
+bool coop_play_enabled(void)
+{
+    return coop_campaign_active() || coop_play_pref(PLAY_PREF_SOLO) != 0;
+}
 bool coop_play_spell_sound_muted(const char* path, int loops)
 { return coop_play_pref(PLAY_PREF_MUTE_SPELL_LOOPS) && coop_spell_sound_repeats(path, loops); }
 bool coop_play_pref_set(unsigned i, int value)
@@ -147,6 +152,20 @@ bool coop_play_pref_set(unsigned i, int value)
     if (i==PLAY_PREF_TEXT || i==PLAY_PREF_CONTRAST) for (unsigned n=0;n<MM_COLOR_COUNT;n++) {
         if (fonts[n]) tig_font_destroy(fonts[n]); fonts[n]=0;
         if (chrome_fonts[n]) tig_font_destroy(chrome_fonts[n]); chrome_fonts[n]=0;
+    }
+    if (i==PLAY_PREF_SOLO && old!=value && !coop_campaign_active()) {
+        coop_party_ui_close();
+        if (!value) coop_play_data_reset();
+        coop_play_before_scroll();
+        coop_play_world_reset();
+        coop_feedback_reset();
+        if (coop_hud_editing()) coop_hud_edit_toggle();
+        if (player_get_local_pc_obj()) {
+            object_highlight_mode_set(false);
+            if (!value && coop_view_zoom()!=100) coop_view_zoom_set(100,hrp_iso_window_width_get()/2,hrp_iso_window_height_get()/2);
+            gamelib_invalidate_rect(NULL);
+        }
+        coop_hud_refresh();
     }
     if (i==PLAY_PREF_AUTOPAUSE) pause_policy=(unsigned)value;
     if (i==PLAY_PREF_CRIT_SHAKE && !value) coop_view_effect_reset();
@@ -261,7 +280,7 @@ static void append(PlayEvent e)
 }
 void coop_play_event(unsigned kind, int64_t actor, int64_t target, const char* summary, const char* details)
 {
-    if (!coop_authority_can_simulate() || kind>=PLAY_EVENT_KINDS || !summary || !*summary || next==UINT32_MAX) return;
+    if (!coop_play_enabled() || !coop_authority_can_simulate() || kind>=PLAY_EVENT_KINDS || !summary || !*summary || next==UINT32_MAX) return;
     PlayEvent e={.sequence=next,.map=(uint32_t)map_current_map(),.time=(uint32_t)SDL_GetTicks(),.kind=(uint8_t)kind,
         .members=(uint8_t)(coop_play_members(actor)|coop_play_members(target))};
     snprintf(e.summary,sizeof(e.summary),"%s",summary);
@@ -270,14 +289,14 @@ void coop_play_event(unsigned kind, int64_t actor, int64_t target, const char* s
 }
 void coop_play_float(int64_t obj, const char* text)
 {
-    if (!obj || !text || !*text || !coop_authority_can_simulate()) return;
+    if (!coop_play_enabled() || !obj || !text || !*text || !coop_authority_can_simulate()) return;
     char name[96], message[192]; canonical_name(obj,name,sizeof(name));
     snprintf(message,sizeof(message),"%s: %.90s",name,text);
     coop_play_event(PLAY_EFFECT,obj,0,message,"Native combat or status feedback.");
 }
 void coop_play_status_change(int64_t obj,int field,unsigned before,unsigned after)
 {
-    if (!coop_authority_can_simulate() || before==after) return;
+    if (!coop_play_enabled() || !coop_authority_can_simulate() || before==after) return;
     int64_t pc=player_get_local_pc_obj();
     if (!pc || !obj_handle_is_valid(pc) || !obj_handle_is_valid(obj) || obj_is_proto(obj)) return;
     /* Moving/animating critters update flags frequently. Resolve a name only
@@ -304,12 +323,14 @@ void coop_play_status_change(int64_t obj,int field,unsigned before,unsigned afte
 }
 void coop_play_attack_miss(int64_t actor,int64_t target,bool critical)
 {
+    if (!coop_play_enabled()) return;
     char a[72],b[72],line[192]; canonical_name(actor,a,sizeof(a)); canonical_name(target,b,sizeof(b));
     snprintf(line,sizeof(line),"%s %s %s",a,critical ? "critically misses" : "misses",b);
     coop_play_event(PLAY_COMBAT,actor,target,line,critical ? "The native attack roll produced a critical failure. Consequences appear in subsequent entries." : "The native attack missed or was dodged. No damage was applied by this attack.");
 }
 void coop_play_damage(int64_t actor,int64_t target,int hp,int fatigue,unsigned flags,unsigned effects)
 {
+    if (!coop_play_enabled()) return;
     char a[64],b[64],line[192],detail[384]; canonical_name(actor,a,sizeof(a)); canonical_name(target,b,sizeof(b));
     snprintf(line,sizeof(line),"%s %s %s: %d HP, %d fatigue",a,flags&CF_CRITICAL ? "critically hits" : "hits",b,hp,fatigue);
     snprintf(detail,sizeof(detail),"Actual health and fatigue lost after native resistance, armor, immunity and script processing. Damage effects:%s%s%s%s%s%s%s",
@@ -321,6 +342,7 @@ void coop_play_damage(int64_t actor,int64_t target,int hp,int fatigue,unsigned f
 }
 void coop_play_roll(int64_t actor,int64_t target,int skill,int effectiveness,int difficulty,int roll,int critical_roll,unsigned flags)
 {
+    if (!coop_play_enabled()) return;
     if (skill!=SKILL_BOW && skill!=SKILL_MELEE && skill!=SKILL_THROWING && skill!=SKILL_FIREARMS && skill!=SKILL_DODGE) return;
     char name[80],line[192],details[384]; canonical_name(actor,name,sizeof(name));
     const char* skill_name=coop_language_original(skill<BASIC_SKILL_COUNT ? basic_skill_name(skill) : tech_skill_name(skill-BASIC_SKILL_COUNT));

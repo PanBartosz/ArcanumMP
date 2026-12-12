@@ -94,6 +94,13 @@ static bool valid_field(const CoopObjectField* field)
     }
     return true;
 }
+static bool valid_header(const CoopObjectState* state)
+{
+    if (state->options > COOP_OBJECT_SEPARATE_PC_POSE || (state->options && state->type != 15) || state->type > 17 || state->count > COOP_OBJECT_FIELDS
+        || !coop_object_id_valid(&state->id, false) || state->id.bytes[0] == 1
+        || !coop_object_id_valid(&state->prototype, false) || (state->prototype.bytes[0] != 1 && state->prototype.bytes[0] != 2)) return false;
+    return true;
+}
 bool coop_object_state_decode(const void* bytes, size_t size, CoopObjectState* out)
 {
     const uint8_t* p = bytes;
@@ -104,9 +111,7 @@ bool coop_object_state_decode(const void* bytes, size_t size, CoopObjectState* o
     state.type = p[38];
     state.options = p[41];
     state.count = (uint16_t)((p[39] << 8) | p[40]);
-    if (state.options > COOP_OBJECT_SEPARATE_PC_POSE || (state.options && state.type != 15) || p[42] || state.type > 17 || state.count > COOP_OBJECT_FIELDS
-        || !coop_object_id_valid(&state.id, false) || state.id.bytes[0] == 1
-        || !coop_object_id_valid(&state.prototype, false) || (state.prototype.bytes[0] != 1 && state.prototype.bytes[0] != 2)) return false;
+    if (p[42] || !valid_header(&state)) return false;
     size_t at = OBJECT_HEADER;
     for (unsigned i = 0; i < state.count; i++) {
         if (size - at < FIELD_HEADER) return false;
@@ -126,7 +131,7 @@ bool coop_object_state_decode(const void* bytes, size_t size, CoopObjectState* o
 }
 uint8_t* coop_object_state_encode(const CoopObjectState* state, size_t* size)
 {
-    if (!state || !size || state->count > COOP_OBJECT_FIELDS) return NULL;
+    if (!state || !size || !valid_header(state)) return NULL;
     size_t length = OBJECT_HEADER;
     for (unsigned i = 0; i < state->count; i++) {
         const CoopObjectField* f = &state->fields[i];
@@ -153,11 +158,6 @@ uint8_t* coop_object_state_encode(const CoopObjectState* state, size_t* size)
         at += FIELD_HEADER;
         memcpy(bytes + at, f->data, f->size);
         at += f->size;
-    }
-    CoopObjectState checked;
-    if (!coop_object_state_decode(bytes, length, &checked)) {
-        free(bytes);
-        return NULL;
     }
     *size = length;
     return bytes;

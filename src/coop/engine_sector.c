@@ -25,8 +25,7 @@ struct CoopSectorStream {
 };
 typedef struct SectorRecord {
     int64_t id;
-    uint8_t* bytes;
-    size_t size;
+    CoopSectorState* previous;
 } SectorRecord;
 struct CoopSectorTracker {
     SectorRecord records[CAPACITY];
@@ -70,22 +69,24 @@ bool coop_sector_stream_poll(CoopSectorStream* stream)
                 if (j == count) wanted[count++] = id;
             }
     }
-    /* Acquire the next complete union before releasing the previous one. */
-    unsigned acquired = 0;
-    for (; acquired < count; acquired++) {
-        Sector* sector;
-        if (!sector_lock(wanted[acquired], &sector)) break;
-    }
-    if (acquired != count) {
-        while (acquired)
-            sector_unlock(wanted[--acquired]);
-        return false;
-    }
     bool changed = count != stream->count || memcmp(stream->ids, wanted, count * sizeof(*wanted));
-    for (unsigned i = 0; i < stream->count; i++)
-        sector_unlock(stream->ids[i]);
-    memcpy(stream->ids, wanted, count * sizeof(*wanted));
-    stream->count = count;
+    if (changed) {
+        /* Acquire the next complete union before releasing the previous one. */
+        unsigned acquired = 0;
+        for (; acquired < count; acquired++) {
+            Sector* sector;
+            if (!sector_lock(wanted[acquired], &sector)) break;
+        }
+        if (acquired != count) {
+            while (acquired)
+                sector_unlock(wanted[--acquired]);
+            return false;
+        }
+        for (unsigned i = 0; i < stream->count; i++)
+            sector_unlock(stream->ids[i]);
+        memcpy(stream->ids, wanted, count * sizeof(*wanted));
+        stream->count = count;
+    }
     int64_t local = player_get_local_pc_obj();
     if (local) {
         int64_t location = obj_field_int64_get(local, OBJ_F_LOCATION);
@@ -108,7 +109,7 @@ void coop_sector_tracker_destroy(CoopSectorTracker* tracker)
 {
     if (!tracker) return;
     for (unsigned i = 0; i < tracker->count; i++)
-        free(tracker->records[i].bytes);
+        free(tracker->records[i].previous);
     free(tracker);
 }
 /* sector_enumerate deliberately forbids sector_lock; only collect IDs here. */
@@ -254,7 +255,7 @@ bool coop_sector_capture(CoopSectorTracker* tracker, uint8_t** data, size_t* siz
         for (unsigned j = 0; j < collected_count; j++)
             loaded |= tracker->records[i].id == collected[j];
         if (!loaded) {
-            free(tracker->records[i].bytes);
+            free(tracker->records[i].previous);
             tracker->records[i] = tracker->records[--tracker->count];
         } else
             i++;
@@ -271,24 +272,28 @@ bool coop_sector_capture(CoopSectorTracker* tracker, uint8_t** data, size_t* siz
         }
         CoopSectorState* s = capture(sector);
         sector_unlock(collected[i]);
-        size_t n = 0;
-        uint8_t* bytes = s ? coop_sector_encode(s, &n) : NULL;
-        free(s);
-        if (!bytes) {
-            free(result);
-            return false;
-        }
+        if (!s) { free(result); return false; }
         unsigned index = 0;
         while (index < tracker->count && tracker->records[index].id != collected[i])
             index++;
         if (index == tracker->count) tracker->records[tracker->count++] = (SectorRecord) { .id = collected[i] };
         SectorRecord* r = &tracker->records[index];
-        if (r->bytes && n == r->size && !memcmp(r->bytes, bytes, n)) {
-            free(bytes);
+        /* Compare captured values before encoding 4096 tiles per sector.
+         * capture() zeroes the header including padding, and both counts are
+         * in the fixed prefix. Never compare unused array capacity. */
+        const CoopSectorState* old = r->previous;
+        if (old && !memcmp(old, s, offsetof(CoopSectorState, tile_scripts))
+            && !memcmp(old->tile_scripts, s->tile_scripts, s->scripts * sizeof(*s->tile_scripts))
+            && !memcmp(old->static_lights, s->static_lights, s->lights * sizeof(*s->static_lights))) {
+            free(s);
             continue;
         }
+        size_t n = 0;
+        uint8_t* bytes = coop_sector_encode(s, &n);
+        if (!bytes) { free(s); free(result); return false; }
         uint8_t* grown = realloc(result, length + 4 + n);
         if (!grown) {
+            free(s);
             free(bytes);
             free(result);
             return false;
@@ -298,9 +303,9 @@ bool coop_sector_capture(CoopSectorTracker* tracker, uint8_t** data, size_t* siz
         memcpy(result + length + 4, bytes, n);
         length += 4 + n;
         changed++;
-        free(r->bytes);
-        r->bytes = bytes;
-        r->size = n;
+        free(bytes);
+        free(r->previous);
+        r->previous = s;
     }
     if (!changed) {
         free(result);

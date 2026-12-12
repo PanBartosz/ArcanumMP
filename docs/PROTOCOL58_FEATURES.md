@@ -17,21 +17,21 @@ resize it. The expanded tools and conversation panel have the same controls.
 
 Click **UI** beside the journal icon to enter **Edit UI** mode. Other custom
 HUD panels show a move strip and a resize grip: party portraits, turn order,
-extra action rows, pinned objectives, pause reason and combat preview. The
+extra action rows, pinned objectives and combat preview. The
 log button itself can also be moved and resized. Click **OK** beside the
 journal icon to finish editing. Panel actions are disabled while you edit
 that panel, so dragging does not cast a spell or spend an action.
 
 Each panel has its own saved geometry. Positions are kept within the current
-screen when changing resolution. **B → Settings → Reset HUD positions and
+screen when changing resolution. **B → Settings → HUD layout → Reset HUD positions and
 sizes** restores the defaults without changing transparency or other settings.
 Settings also offers the Edit HUD layout switch.
 
 ## Transparency
 
-**B → Settings** lists individual transparency controls for the compact log,
+**B → Settings → HUD layout** lists individual transparency controls for the compact log,
 expanded log, play tools, extra actions, objectives, turn order, party portraits,
-pause reason, preview, log button, hover help and conversation panel.
+preview, log button, hover help and conversation panel. Solo uses its own portrait layout.
 Click an entry to cycle **0%,25%,50%,75% transparency**. These choices are personal
 and apply immediately. Log/tool title bars also have a percentage button showing
 their current **opacity** (100% is solid).
@@ -61,7 +61,7 @@ Previews, labels and pings restore their previous screen regions instead of
 invalidating the entire world every frame. Normal object rendering skips the
 new relationship/label work when those features are inactive. Status logging
 resolves names only when a relevant condition changes. Unchanged action slots
-and pause/preview text no longer redraw on every update.
+and preview text no longer redraw on every update.
 
 Custom panels use a shared worn-iron, muted-brass and dark-leather skin, with
 an embossed combat-journal button. The completed component pass also includes

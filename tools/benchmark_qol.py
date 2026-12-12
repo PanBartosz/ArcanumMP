@@ -143,9 +143,9 @@ quit
             return a['x']<b['x']+b['width'] and b['x']<a['x']+a['width'] and a['y']<b['y']+b['height'] and b['y']<a['y']+a['height']
         for scale in ['100','150']:
             panels=review['panels'][scale]
-            for a,b in [('party','turns'),('preview','actions'),('preview','log'),('actions','log'),('objectives','log')]:
+            for a,b in [('party','turns'),('preview','actions'),('preview','log'),('actions','log'),('objectives','log'),('strip','log'),('strip','actions'),('strip','preview')]:
                 checks[scale+'-'+a+'-'+b]=not overlaps(panels[a],panels[b])
-            checks[scale+'-native-ap-clear']=all(panels[k]['y']+panels[k]['height']<=sh-194 for k in ['preview','actions','log'])
+            checks[scale+'-native-ap-clear']=all(panels[k]['y']+panels[k]['height']<=sh-194 for k in ['preview','actions','log','strip'])
             checks[scale+'-entry-details']=panels['entry_opens_details']
             checks[scale+'-on-screen']=all(0<=r['x'] and 0<=r['y'] and r['x']+r['width']<=sw and r['y']+r['height']<=sh
                 for r in panels.values() if isinstance(r,dict) and 'width' in r)

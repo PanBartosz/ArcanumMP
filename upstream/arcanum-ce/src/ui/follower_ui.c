@@ -1386,6 +1386,10 @@ void follower_ui_show(void)
         follower_ui_refresh();
     }
 }
+bool follower_ui_has_portraits(void)
+{
+    return follower_ui_initialized && follower_ui_visible && follower_ui_followers_count > 0;
+}
 bool follower_ui_is_visible(void) { return follower_ui_visible; }
 const char* follower_ui_control_hint(tig_button_handle_t button)
 {

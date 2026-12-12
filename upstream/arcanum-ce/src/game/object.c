@@ -2487,8 +2487,12 @@ void object_replica_pose(int64_t obj, int64_t loc, int offset_x, int offset_y, t
     if (v) {
         unsigned interval = (unsigned)(now - v->sampled);
         bool smooth = v->sampled && interval <= 250 && llabs(old_x - next_x) <= 320 && llabs(old_y - next_y) <= 160;
+        bool at_rest = !v->x && !v->y;
         v->from_x = v->x = smooth ? (int)(old_x - next_x) : 0;
         v->from_y = v->y = smooth ? (int)(old_y - next_y) : 0;
+        /* An idle heartbeat can be farther apart than movement samples.
+         * Resume the first player step at the normal sample cadence. */
+        if (interval > 100 && at_rest && obj_field_int32_get(obj, OBJ_F_TYPE)==OBJ_TYPE_PC) interval=50;
         v->duration = interval < 35 ? 35 : interval > 100 ? 100 : interval;
         v->location = loc; v->offset_x = offset_x; v->offset_y = offset_y; v->aid = aid; v->sampled = v->started = now;
     }

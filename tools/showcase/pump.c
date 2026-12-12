@@ -80,11 +80,38 @@ static double clock_seconds(void)
     struct timespec now; clock_gettime(CLOCK_MONOTONIC,&now);
     return now.tv_sec+now.tv_nsec/1e9;
 }
+#ifdef ARCMP_FRAME_TIMES
+static double cpu_seconds(void)
+{
+    struct timespec now; clock_gettime(CLOCK_THREAD_CPUTIME_ID,&now);
+    return now.tv_sec+now.tv_nsec/1e9;
+}
+#endif
 static void frame(void)
 {
     union { uint64_t alignment; unsigned char bytes[1024]; } message;
+#ifdef ARCMP_FRAME_TIMES
+    double begin=clock_seconds(),c0=cpu_seconds();
+#endif
     if (network_session) { uint64_t now=ticks();poll_session(network_session,now);tick_runtime(now); }
-    ping(); game(); redraw(); display();record_frame();
+#ifdef ARCMP_FRAME_TIMES
+    double network=clock_seconds(),c1=cpu_seconds();
+#endif
+    ping(); game();
+#ifdef ARCMP_FRAME_TIMES
+    double ui=clock_seconds();
+#endif
+    redraw(); display();record_frame();
+#ifdef ARCMP_FRAME_TIMES
+    double done=clock_seconds(),c2=cpu_seconds();
+    static FILE* log;
+    if (!log) log=fopen("times.csv","w");
+    if (log) {
+        fprintf(log,"%.9f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",begin,1000*(network-begin),1000*(ui-network),
+            1000*(done-ui),1000*(done-begin),1000*(c1-c0),1000*(c2-c0));
+        fflush(log);
+    }
+#endif
     while (dequeue(&message)==0) process(&message);
 }
 /* Film a continuous native pixel drag in one call: no debugger stops or

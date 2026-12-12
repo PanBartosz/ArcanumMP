@@ -85,7 +85,7 @@ void coop_play_world_reset(void)
 static bool in_world(void)
 {
     IntgameMode mode=intgame_mode_get();
-    return player_get_local_pc_obj() && intgame_interface_is_visible() && !mainmenu_ui_is_active() && !coop_lobby_is_open()
+    return coop_play_enabled() && player_get_local_pc_obj() && intgame_interface_is_visible() && !mainmenu_ui_is_active() && !coop_lobby_is_open()
         && (mode==INTGAME_MODE_MAIN || mode==INTGAME_MODE_SPELL || mode==INTGAME_MODE_SKILL || mode==INTGAME_MODE_ITEM || mode==INTGAME_MODE_FOLLOWER);
 }
 static void draw_text(tig_window_handle_t window,const char* value,TigRect rect,MainMenuColor color)
@@ -99,7 +99,8 @@ static int64_t nearby_player(int64_t actor)
     int64_t closest=0, distance=INT64_MAX;
     if (!coop_campaign_active()) {
         int64_t pc=player_get_local_pc_obj();
-        return pc && object_dist(pc,actor)<=coop_play_turn_radius() ? pc : 0;
+        distance=pc ? object_dist(pc,actor) : -1;
+        return distance>=0 && distance<=coop_play_turn_radius() ? pc : 0;
     }
     for (unsigned i=coop_campaign_next_slot(0);i<COOP_MAX_PLAYERS;i=coop_campaign_next_slot(i+1)) {
         int64_t pc=coop_campaign_object(i);
@@ -127,11 +128,14 @@ bool coop_play_turn_trigger(int64_t actor, const char* reason)
 }
 static Watch* watch(int64_t actor, uint64_t now)
 {
-    Watch* oldest=&watches[0];
+    uint64_t key=(uint64_t)actor;
+    unsigned start=(unsigned)(key^(key>>32)^(key>>13))%SDL_arraysize(watches);
+    Watch* oldest=&watches[start];
     for (unsigned i=0;i<SDL_arraysize(watches);i++) {
-        if (watches[i].actor==actor) return &watches[i];
-        if (!watches[i].actor) oldest=&watches[i];
-        else if (oldest->actor && watches[i].seen<oldest->seen) oldest=&watches[i];
+        Watch* entry=&watches[(start+i)%SDL_arraysize(watches)];
+        if (entry->actor==actor) return entry;
+        if (!entry->actor) { oldest=entry; break; }
+        if (entry->seen<oldest->seen) oldest=entry;
     }
     *oldest=(Watch){.actor=0,.seen=now}; return oldest;
 }
@@ -143,15 +147,16 @@ static void observe(int64_t actor, uint64_t now, unsigned policy)
     unsigned status=coop_party_ui_statuses(actor);
     if (!critter_is_unconscious(actor)) status &= ~COOP_STATUS_UNCONSCIOUS;
     if (!critter_is_dead(actor) && critter_is_prone(actor)) status |= 1u<<9;
-    int hp=object_hp_current(actor),maximum=object_hp_max(actor);
-    int64_t weapon=critter_is_dead(actor) ? 0 : item_wield_get(actor,ITEM_INV_LOC_WEAPON);
-    bool party=coop_play_members(actor)!=0;
-    bool engaged=play_enemy(actor) && ai_is_fighting(actor);
+    bool party=(policy & (PLAY_PAUSE_CRITICAL|PLAY_PAUSE_DOWN|PLAY_PAUSE_BREAK)) && coop_play_members(actor);
+    int hp=party ? object_hp_current(actor) : 0, maximum=party ? object_hp_max(actor) : 0;
+    int64_t weapon=party && (policy&PLAY_PAUSE_BREAK) && !critter_is_dead(actor) ? item_wield_get(actor,ITEM_INV_LOC_WEAPON) : 0;
+    bool engaged=(policy&PLAY_PAUSE_ENEMY) && play_enemy(actor) && ai_is_fighting(actor);
     if ((policy&PLAY_PAUSE_ENEMY) && engaged && (old->actor!=actor || !old->engaged) && nearby_player(actor)
         && !combat_turn_based_is_active() && coop_play_turn_trigger(actor,"Enemy engaged the party")) notice_enemy(actor);
     if (old->actor==actor) {
-        char name[96],why[192]; coop_play_name(actor,name,sizeof(name));
+        char name[96],why[192];
         if (party && nearby_player(actor)) {
+            coop_play_name(actor,name,sizeof(name));
             if ((policy&PLAY_PAUSE_DOWN) && (status&(COOP_STATUS_DEAD|COOP_STATUS_UNCONSCIOUS)) && !(old->status&(COOP_STATUS_DEAD|COOP_STATUS_UNCONSCIOUS))) {
                 snprintf(why,sizeof(why),"%s is incapacitated",name); coop_play_turn_trigger(actor,why);
             } else if ((policy&PLAY_PAUSE_CRITICAL) && maximum>0 && hp>0 && (int64_t)hp*4<=maximum && (int64_t)old->hp*4>maximum) {
@@ -164,6 +169,7 @@ static void observe(int64_t actor, uint64_t now, unsigned policy)
         /* Flag statuses already have exact native setter hooks. Observe the
          * remaining derived conditions for allies and NPCs outside combat too. */
         unsigned changed=(status^old->status)&(COOP_STATUS_DEAD|COOP_STATUS_UNCONSCIOUS|COOP_STATUS_POISONED|COOP_STATUS_TIRED|COOP_STATUS_ENCUMBERED|(1u<<9));
+        if (changed) coop_play_name(actor,name,sizeof(name));
         const char* names[]={"Dead","Unconscious","Poisoned","Low fatigue",NULL,NULL,NULL,NULL,"Encumbered","Knocked down"};
         for (unsigned bit=0;bit<SDL_arraysize(names);bit++) if ((changed&(1u<<bit)) && names[bit]) {
             coop_play_status_feedback(actor,names[bit],(status&(1u<<bit))!=0);
@@ -175,7 +181,15 @@ static void observe(int64_t actor, uint64_t now, unsigned policy)
 }
 void coop_play_tick(uint64_t now)
 {
-    coop_play_ui_tick(now); wmap_ui_play_tick(now); coop_feedback_tick(now);
+    coop_play_ui_tick(now);
+    if (!coop_play_enabled()) {
+        /* Returning from a zoomed multiplayer game can reuse this viewport. */
+        if (coop_view_zoom()!=100 && intgame_interface_is_visible() && !mainmenu_ui_is_active() && player_get_local_pc_obj())
+            coop_view_zoom_set(100,hrp_iso_window_width_get()/2,hrp_iso_window_height_get()/2);
+        return;
+    }
+    if (coop_campaign_active()) wmap_ui_play_tick(now);
+    coop_feedback_tick(now);
     int64_t pc=player_get_local_pc_obj();
     if (!pc || !obj_handle_is_valid(pc)) { coop_play_world_reset(); return; }
     if (observed_map!=map_current_map()) {
@@ -498,7 +512,7 @@ void coop_play_draw(tig_window_handle_t window)
 }
 bool coop_play_input(TigMessage* msg)
 {
-    if (textedit_ui_is_focused() || !player_get_local_pc_obj()) return false;
+    if (!coop_play_enabled() || mainmenu_ui_is_active() || textedit_ui_is_focused() || !player_get_local_pc_obj()) return false;
     if (iso_interface_window_get()==ROTWIN_TYPE_QUANTITY || intgame_mode_get()==INTGAME_MODE_DIALOG
         || intgame_mode_get()==INTGAME_MODE_QUANTITY || intgame_mode_get()==INTGAME_MODE_SLEEP) return false;
     if (msg->type!=TIG_MESSAGE_KEYBOARD) return false;
@@ -517,6 +531,7 @@ bool coop_play_input(TigMessage* msg)
         object_highlight_mode_set(labels_on); gamelib_invalidate_rect(NULL); return true;
     }
     if (command==3) {
+        if (!coop_campaign_active()) return false;
         if (down) { TigMouseState mouse; int64_t loc; if (tig_mouse_get_state(&mouse)==TIG_OK && coop_view_location_at(mouse.x,mouse.y,&loc)) coop_play_ping(loc); }
         return true;
     }
@@ -524,7 +539,7 @@ bool coop_play_input(TigMessage* msg)
     if (command==5) { if (down) coop_play_pause_toggle(); return true; }
     if (command==9) { if (down) logbook_ui_open(player_get_local_pc_obj()); return true; }
     if (command==23) {
-        if (down && combat_turn_based_is_active()) {
+        if (down && combat_turn_based_is_active() && combat_turn_based_whos_turn_get()==player_get_local_pc_obj()) {
             if (coop_runtime_gameplay()) coop_runtime_combat(COOP_COMBAT_END_TURN,0,0);
             else combat_turn_based_end_critter_turn(player_get_local_pc_obj());
         }

@@ -51,7 +51,7 @@ Representative defaults at 1280×720 with 100% text:
 ## Existing layouts
 
 Saved custom positions, sizes and transparency remain in `arcmp-ui.cfg`.
-To adopt all new defaults, use **B → Settings → Reset HUD positions and sizes**.
+To adopt all new defaults, use **B → Settings → HUD layout → Reset HUD positions and sizes**.
 That leaves transparency and other preferences intact. Existing move/resize
 handles remain available; compact rows show full action names on hover.
 

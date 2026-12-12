@@ -18,6 +18,7 @@
 #include "game/target.h"
 #include "game/stat.h"
 #include "ui/intgame.h"
+#include "ui/follower_ui.h"
 #include "ui/mainmenu_ui.h"
 #include <stdio.h>
 #include <string.h>
@@ -26,6 +27,7 @@
 enum { ROW_HEIGHT = 96, PARTY_WIDTH = 80, CELL_WIDTH = 94 };
 static tig_window_handle_t party = TIG_WINDOW_HANDLE_INVALID, turns = TIG_WINDOW_HANDLE_INVALID, tip = TIG_WINDOW_HANDLE_INVALID;
 static TigRect party_rect, turn_rect;
+static unsigned portrait_panel=HUD_PARTY;
 static unsigned members[4], member_count, selected = 4, page;
 static uint32_t generation;
 static uint64_t drawn, hover_since;
@@ -66,14 +68,24 @@ static void label(tig_window_handle_t window, const char* value, int x, int y, i
 {
     TigRect rect = { x, y, width, height };
     tig_font_push(coop_play_chrome_font(color));
-    tig_window_text_write(window, coop_tr_rendered(value), &rect);
+    tig_window_text_write(window, value, &rect);
     tig_font_pop();
 }
 static const char* party_shortcut(void)
 {
+    if (!coop_campaign_active()) return coop_tr("Settings");
     static char text[64];
     coop_play_shortcuts(coop_tr("Party [F12]"),text,sizeof(text));
     return text;
+}
+static void control_label(const char* text, int x, int y, MainMenuColor color)
+{
+    char caption[80]; snprintf(caption,sizeof(caption),"%s",text);
+    coop_hud_text_fit(caption,sizeof(caption),98,coop_play_chrome_font(color));
+    TigFont measure={.str=caption};
+    tig_font_push(coop_play_chrome_font(color)); tig_font_measure(&measure); tig_font_pop();
+    int inset=SDL_max(3,(104-measure.width)/2);
+    label(turns,caption,x+inset,y,104-inset,18,color);
 }
 static void frame(tig_window_handle_t window, TigRect rect, bool active)
 {
@@ -87,10 +99,10 @@ static void actor_name(int64_t actor, char* out, size_t size)
 {
     int member = coop_campaign_slot_for_object(actor);
     const CoopCampaignMember* human = member < 0 ? NULL : coop_campaign_member((unsigned)member);
-    if (human) {
+    if (human || (actor && actor==player_get_local_pc_obj())) {
         char* name = NULL;
         obj_field_string_get(actor, OBJ_F_PC_PLAYER_NAME, &name);
-        snprintf(out, size, "%s", name && *name ? name : human->character);
+        snprintf(out, size, "%s", name && *name ? name : human ? human->character : coop_tr("Character"));
         if (name) FREE(name);
     } else if (actor) {
         char name[MAX_STRING];
@@ -150,10 +162,18 @@ bool coop_party_ui_target_actor(int64_t actor, bool attack_enemy)
     drawn = 0;
     return true;
 }
+static bool solo_hud(void)
+{
+    return coop_runtime_phase()==COOP_RUNTIME_OFF && !coop_campaign_active() && coop_play_enabled() && player_get_local_pc_obj();
+}
+static int64_t member_actor(unsigned member)
+{
+    return coop_campaign_active() ? coop_campaign_object(member) : member==0 && solo_hud() ? player_get_local_pc_obj() : 0;
+}
 bool coop_party_ui_target(unsigned member)
 {
-    if (coop_runtime_phase()!=COOP_RUNTIME_PLAYING || member>=4) return false;
-    bool accepted=coop_party_ui_target_actor(coop_campaign_object(member),false);
+    if ((coop_runtime_phase()!=COOP_RUNTIME_PLAYING && !solo_hud()) || member>=4) return false;
+    bool accepted=coop_party_ui_target_actor(member_actor(member),false);
     if (accepted) selected=member;
     return accepted;
 }
@@ -164,11 +184,16 @@ static unsigned visible_cells(void)
 }
 static bool party_events(TigMessage* message)
 {
-    if (coop_hud_input(HUD_PARTY,party,&party_rect,message,party_rect.width-4,64,SDL_max(64,(int)member_count*72),false)) return true;
+    if (coop_hud_input(portrait_panel,party,&party_rect,message,party_rect.width-4,64,SDL_max(64,(int)member_count*72),false)) return true;
     if (message->type != TIG_MESSAGE_MOUSE || !inside(party_rect, message->data.mouse.x, message->data.mouse.y)) return false;
     unsigned row = (unsigned)(message->data.mouse.y - party_rect.y) / (unsigned)party_row_height();
     if (message->data.mouse.event == TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP && row < member_count) coop_party_ui_target(members[row]);
     return true;
+}
+static void party_menu(void)
+{
+    if (coop_campaign_active()) coop_lobby_open();
+    else if (solo_hud()) coop_play_ui_open(PLAY_TAB_SETTINGS);
 }
 static bool turn_events(TigMessage* message)
 {
@@ -180,8 +205,8 @@ static bool turn_events(TigMessage* message)
     int x = message->data.mouse.x - turn_rect.x, y = message->data.mouse.y - turn_rect.y;
     if (!state.active) {
         if (message->data.mouse.event == TIG_MESSAGE_MOUSE_LEFT_BUTTON_UP) {
-            if (x >= turn_rect.width - 108) coop_runtime_combat(COOP_COMBAT_POLICY, !state.turn_based, 0);
-            else if (x >= turn_rect.width - 216) coop_lobby_open();
+            if (x >= turn_rect.width - 108) coop_play_pause_toggle();
+            else if (x >= turn_rect.width - 216) party_menu();
         }
         return true;
     }
@@ -194,10 +219,13 @@ static bool turn_events(TigMessage* message)
     bool right=message->data.mouse.event==TIG_MESSAGE_MOUSE_RIGHT_BUTTON_UP;
     if (x >= turn_rect.width - 108) {
         if (right) return true;
-        if (y < 23) coop_lobby_open();
-        else if (y < 46 && state.active) coop_runtime_combat(COOP_COMBAT_END_TURN, 0, 0);
-        else if (y >= 46) coop_runtime_combat(COOP_COMBAT_POLICY, !state.turn_based, 0);
-    } else if (y >= 24 && cells) {
+        if (y < 23) party_menu();
+        else if (y < 46 && state.actor==player_get_local_pc_obj()) {
+            if (coop_campaign_active()) coop_runtime_combat(COOP_COMBAT_END_TURN, 0, 0);
+            else if (solo_hud()) combat_turn_based_end_critter_turn(state.actor);
+        }
+        else if (y >= 46) coop_play_pause_toggle();
+    } else if (y >= 24 && (unsigned)x / CELL_WIDTH < cells) {
         unsigned index = page * cells + (unsigned)x / CELL_WIDTH;
         if (index < state.order_count && state.order[index]) {
             if (right) location_origin_set(obj_field_int64_get(state.order[index],OBJ_F_LOCATION));
@@ -209,7 +237,7 @@ static bool turn_events(TigMessage* message)
 }
 void coop_party_ui_close(void)
 {
-    coop_hud_detach(HUD_TOOLTIP); coop_hud_detach(HUD_TURNS); coop_hud_detach(HUD_PARTY);
+    coop_hud_detach(HUD_TOOLTIP); coop_hud_detach(HUD_TURNS); coop_hud_detach(portrait_panel);
     if (tip != TIG_WINDOW_HANDLE_INVALID) tig_window_destroy(tip);
     if (turns != TIG_WINDOW_HANDLE_INVALID) tig_window_destroy(turns);
     if (party != TIG_WINDOW_HANDLE_INVALID) tig_window_destroy(party);
@@ -217,23 +245,35 @@ void coop_party_ui_close(void)
     member_count = page = 0; selected = 4; drawn = hover_since = 0;
     mouse_x = mouse_y = -1; hover_text[0] = 0;
 }
-static void draw_party(const CombatCampaignState* state)
+typedef struct PortraitState {
+    int64_t actor;
+    char name[128];
+    int portrait,hp,hp_max,fp,fp_max;
+    unsigned statuses;
+    bool immortal,active,local;
+} PortraitState;
+
+static void draw_party(const PortraitState* snapshots)
 {
     TigRect clear = { 0, 0, party_rect.width, party_rect.height };
     tig_window_fill(party, &clear, tig_color_make(14, 12, 10));
     for (unsigned row = 0; row < member_count; row++) {
-        int64_t actor = coop_campaign_object(members[row]);
+        const PortraitState* entry=&snapshots[row];
+        int64_t actor=entry->actor;
         if (!actor) continue;
         int row_height=party_row_height(),y = (int)row * row_height;
-        bool active = state->active && state->actor == actor;
+        bool active=entry->active;
         frame(party, (TigRect) { 0, y, party_rect.width, row_height }, active || selected == members[row]);
         int portrait_size=SDL_min(party_rect.width-18,row_height-36);
         actor_portrait(party, actor, (party_rect.width-portrait_size)/2, y + 6, portrait_size);
-        char name[128]; actor_name(actor, name, sizeof(name));
+        char name[128]; snprintf(name,sizeof(name),"%s",entry->name);
         coop_hud_text_fit(name,sizeof(name),party_rect.width-14,coop_play_chrome_font(MM_COLOR_WHITE));
-        label(party, name, 7, y+row_height-30, party_rect.width-14, 17, actor == player_get_local_pc_obj() ? MM_COLOR_GOLD : MM_COLOR_WHITE);
-        int hp_max = object_hp_max(actor), fp_max = critter_fatigue_max(actor);
-        int hp = object_hp_current(actor), fp = critter_fatigue_current(actor);
+        TigFont measure={.str=name};
+        tig_font_push(coop_play_chrome_font(MM_COLOR_WHITE)); tig_font_measure(&measure); tig_font_pop();
+        int left=SDL_max(7,(party_rect.width-measure.width)/2);
+        label(party, name, left, y+row_height-30, party_rect.width-left-6, 17, entry->local ? MM_COLOR_GOLD : MM_COLOR_WHITE);
+        int hp_max=entry->hp_max,fp_max=entry->fp_max;
+        int hp=entry->hp,fp=entry->fp;
         if (hp < 0) hp = 0; if (hp > hp_max) hp = hp_max;
         if (fp < 0) fp = 0; if (fp > fp_max) fp = fp_max;
         int bar_width=party_rect.width-14;
@@ -248,13 +288,13 @@ static void draw_party(const CombatCampaignState* state)
         tig_window_fill(party, &bar, tig_color_make(185, 53, 43));
         bar.y += 6; bar.width = fp_max > 0 ? fp * bar_width / fp_max : 0;
         tig_window_fill(party, &bar, tig_color_make(66, 116, 170));
-        if (coop_engine_options_immortal(actor)) label(party, "I", party_rect.width-16, y + 8, 12, 18, MM_COLOR_GOLD);
-        unsigned statuses = coop_party_ui_statuses(actor), badge = 0;
+        if (entry->immortal) label(party, "I", party_rect.width-16, y + 8, 12, 18, MM_COLOR_GOLD);
+        unsigned statuses=entry->statuses,badge=0;
         for (unsigned i=0; i<SDL_arraysize(status_names); i++) if (statuses & (1u<<i)) {
             status_icon(i, 10 + (int)(badge%4)*14, y + portrait_size-8 - (int)(badge/4)*14); badge++;
         }
     }
-    coop_hud_handles(HUD_PARTY,party,&party_rect,party_rect.width-4,false);
+    coop_hud_handles(portrait_panel,party,&party_rect,party_rect.width-4,false);
 }
 static void draw_turns(const CombatCampaignState* state)
 {
@@ -271,9 +311,9 @@ static void draw_turns(const CombatCampaignState* state)
     if (!state->active) {
         int x = turn_rect.width - 215;
         frame(turns, (TigRect) { x, 2, 104, 23 }, false);
-        label(turns, party_shortcut(), x + 4, 5, 98, 19, MM_COLOR_GOLD);
+        control_label(party_shortcut(), x, 5, MM_COLOR_GOLD);
         x += 108; frame(turns, (TigRect) { x, 2, 104, 23 }, false);
-        label(turns, state->turn_based ? coop_tr("Real time") : coop_tr("Turn based"), x + 4, 5, 98, 19, MM_COLOR_GOLD);
+        control_label(state->turn_based ? coop_tr("Real time") : coop_tr("Turn based"), x, 5, MM_COLOR_GOLD);
         coop_hud_handles(HUD_TURNS,turns,&turn_rect,turn_rect.width-216,false);
         return;
     }
@@ -298,22 +338,23 @@ static void draw_turns(const CombatCampaignState* state)
         label(turns, paging, turn_rect.width - 222, 4, 108, 17, MM_COLOR_GRAY);
     }
     int x = turn_rect.width - 107;
-    frame(turns, (TigRect) { x, 1, 105, 21 }, false); label(turns, party_shortcut(), x + 4, 3, 100, 18, MM_COLOR_GOLD);
+    frame(turns, (TigRect) { x, 1, 105, 21 }, false); control_label(party_shortcut(), x, 3, MM_COLOR_GOLD);
     if (state->active) {
         frame(turns, (TigRect) { x, 24, 105, 21 }, false);
-        label(turns, coop_tr("End turn"), x + 4, 26, 100, 18, state->actor == player_get_local_pc_obj() ? MM_COLOR_GOLD : MM_COLOR_GRAY);
+        control_label(coop_tr("End turn"), x, 26, state->actor == player_get_local_pc_obj() ? MM_COLOR_GOLD : MM_COLOR_GRAY);
     }
     frame(turns, (TigRect) { x, 47, 105, 20 }, false);
-    label(turns, state->turn_based ? coop_tr("Real time") : coop_tr("Turn based"), x + 4, 48, 100, 18, MM_COLOR_GOLD);
+    control_label(state->turn_based ? coop_tr("Real time") : coop_tr("Turn based"), x, 48, MM_COLOR_GOLD);
     coop_hud_handles(HUD_TURNS,turns,&turn_rect,turn_rect.width-112,false);
 }
 static void hint_at(int x, int y, char out[512])
 {
     out[0] = 0;
+    if (coop_play_ui_blocking()) { coop_play_control_hint(x,y,out,512); return; }
     if (hovered_party) {
         unsigned row = (unsigned)(y - party_rect.y) / (unsigned)party_row_height();
         if (row >= member_count) return;
-        int64_t actor = coop_campaign_object(members[row]);
+        int64_t actor = member_actor(members[row]);
         if (!actor) return;
         char name[128]; actor_name(actor, name, sizeof(name));
         char statuses[200] = ""; unsigned mask = coop_party_ui_statuses(actor);
@@ -325,29 +366,31 @@ static void hint_at(int x, int y, char out[512])
             critter_fatigue_current(actor), critter_fatigue_max(actor),
             statuses, *statuses ? "\n" : "",
             coop_tr("Click to focus. With an ability selected, click to target."),
-            coop_engine_options_immortal(actor) ? "\nImmortal: minimum 1 HP." : "");
+            coop_engine_options_immortal(actor) ? coop_tr("\nImmortal: minimum 1 HP.") : "");
         return;
     }
     if (hovered_turns) {
+        const char* timing_hint=coop_campaign_active() ? coop_tr("Host control [Space]: switch between real-time and turn-based combat. Works even when the host is dead.") : coop_tr("Switch between real-time and turn-based combat [Space].");
+        const char* menu_hint=coop_campaign_active() ? coop_tr("Party [F12]: chat, combat timing, rest, gold, saves and the host's immortality switches.") : coop_tr("Playability settings");
         int local_x = x - turn_rect.x, local_y = y - turn_rect.y;
         if (!combat_turn_based_is_active()) {
             snprintf(out, 512, "%s", local_x >= turn_rect.width - 108
-                ? coop_tr("Host control [Space]: switch between real-time and turn-based combat. Works even when the host is dead.")
-                : local_x >= turn_rect.width - 216 ? coop_tr("Party [F12]: chat, combat timing, rest, gold, saves and the host's immortality switches.")
+                ? timing_hint
+                : local_x >= turn_rect.width - 216 ? menu_hint
                 : coop_tr("Red portrait bar: health. Blue bar: fatigue. A gold name marks your own character. Select a spell, skill or item, then click a portrait to target an ally."));
             return;
         }
         if (local_x >= turn_rect.width - 108) snprintf(out, 512, "%s", local_y < 23
-            ? coop_tr("Party [F12]: chat, combat timing, rest, gold, saves and the host's immortality switches.")
+            ? menu_hint
             : local_y < 46 ? coop_tr("End your current turn. Unspent action points are lost; the next character acts.")
-            : coop_tr("Host control [Space]: switch between real-time and turn-based combat. Works even when the host is dead."));
+            : timing_hint);
         else {
             CombatCampaignState state;
             unsigned index = page * visible_cells() + (unsigned)local_x / CELL_WIDTH;
-            if (local_y >= 24 && combat_campaign_state_get(&state) && index < state.order_count) {
+            if (local_y >= 24 && (unsigned)local_x / CELL_WIDTH < visible_cells() && combat_campaign_state_get(&state) && index < state.order_count) {
                 int64_t actor = state.order[index]; char name[128]; actor_name(actor, name, sizeof(name));
-                snprintf(out, 512, coop_tr("%s\n%s  |  Health %d / %d\nClick an enemy to attack, or select an ability to target. Right-click to focus.\nWheel: more combatants."),
-                    name,index ? coop_tr("Upcoming turn") : coop_tr("Current turn"),object_hp_current(actor), object_hp_max(actor));
+                snprintf(out, 512, coop_tr("%s\n%s  |  Health %d / %d\nFatigue %d / %d\nClick an enemy to attack, or select an ability to target. Right-click to focus.\nWheel: more combatants."),
+                    name,index ? coop_tr("Upcoming turn") : coop_tr("Current turn"),object_hp_current(actor), object_hp_max(actor),critter_fatigue_current(actor),critter_fatigue_max(actor));
             } else snprintf(out, 512, coop_tr("Turn order runs left to right. NOW highlights the current actor; AP are their remaining action points. Click an entry to center the view. Scroll to see more combatants. Order may change as actors join or become incapacitated."));
         }
         return;
@@ -376,7 +419,7 @@ static void update_tooltip(uint64_t now)
         if (tip != TIG_WINDOW_HANDLE_INVALID) { coop_hud_detach(HUD_TOOLTIP); tig_window_destroy(tip); tip = TIG_WINDOW_HANDLE_INVALID; }
     }
     if (!*text || now - hover_since < (uint64_t)coop_play_pref(PLAY_PREF_TIP_DELAY) || tip != TIG_WINDOW_HANDLE_INVALID) return;
-    char title[160]="Help",body[512];
+    char title[160],body[512]; snprintf(title,sizeof(title),"%s",coop_tr("Help"));
     const char* separator=strchr(text,'\n');
     int skip=1;
     if (!separator || separator-text>128) { separator=strstr(text,": "); skip=2; }
@@ -411,18 +454,16 @@ static void update_tooltip(uint64_t now)
 void coop_party_ui_tick(uint64_t now)
 {
     IntgameMode mode = intgame_mode_get();
-    if (coop_runtime_phase()==COOP_RUNTIME_OFF && player_get_local_pc_obj() && intgame_interface_is_visible()
-        && !mainmenu_ui_is_active() && (mode==INTGAME_MODE_MAIN || mode==INTGAME_MODE_SPELL || mode==INTGAME_MODE_SKILL || mode==INTGAME_MODE_ITEM)) {
-        if (party!=TIG_WINDOW_HANDLE_INVALID || turns!=TIG_WINDOW_HANDLE_INVALID) coop_party_ui_close();
-        update_tooltip(now); return;
-    }
-    if (coop_runtime_phase() != COOP_RUNTIME_PLAYING || !intgame_interface_is_visible() || mainmenu_ui_is_active() || coop_lobby_is_open()
+    bool solo=solo_hud();
+    if ((!solo && coop_runtime_phase()!=COOP_RUNTIME_PLAYING) || !intgame_interface_is_visible() || mainmenu_ui_is_active() || coop_lobby_is_open()
         || (mode != INTGAME_MODE_MAIN && mode != INTGAME_MODE_SPELL && mode != INTGAME_MODE_SKILL && mode != INTGAME_MODE_ITEM && mode != INTGAME_MODE_FOLLOWER)) {
-        coop_party_ui_close(); return;
+        if (party!=TIG_WINDOW_HANDLE_INVALID || turns!=TIG_WINDOW_HANDLE_INVALID || tip!=TIG_WINDOW_HANDLE_INVALID) coop_party_ui_close();
+        return;
     }
-    unsigned count = 0, roster[4];
-    for (unsigned i = coop_campaign_next_slot(0); i < 4; i = coop_campaign_next_slot(i + 1))
-        if (coop_campaign_object(i)) roster[count++] = i;
+    unsigned count=0,roster[4];
+    if (solo) roster[count++]=0;
+    else for (unsigned i=coop_campaign_next_slot(0);i<4;i=coop_campaign_next_slot(i+1))
+        if (coop_campaign_object(i)) roster[count++]=i;
     if (!count) { coop_party_ui_close(); return; }
     CombatCampaignState state;
     if (!combat_campaign_state_get(&state)) return;
@@ -430,10 +471,14 @@ void coop_party_ui_tick(uint64_t now)
     /* The original character/map/inventory toolbar occupies y=0..40. Keep
      * both panels in the world area below it, beside rather than below one
      * another so four portraits also fit above the 600px layout's bottom HUD. */
-    TigRect next_party = coop_hud_rect(HUD_PARTY,(TigRect){6,44,PARTY_WIDTH,(int)count*ROW_HEIGHT},64,(int)count*72);
+    unsigned panel=solo ? HUD_SOLO_PORTRAIT : HUD_PARTY;
+    int left=follower_ui_has_portraits() ? 70 : 6;
+    TigRect next_party=coop_hud_rect(panel,(TigRect){left,44,PARTY_WIDTH,(int)count*ROW_HEIGHT},64,(int)count*72);
     int turn_width=state.active ? 116+CELL_WIDTH*(int)SDL_clamp(state.order_count,3,6) : 440;
-    TigRect next_turns = coop_hud_rect(HUD_TURNS,(TigRect){94,44,SDL_min(hrp_iso_window_width_get()-104,turn_width),turn_height},360,turn_height);
-    if (party != TIG_WINDOW_HANDLE_INVALID && (memcmp(&party_rect, &next_party, sizeof(party_rect)) || memcmp(&turn_rect, &next_turns, sizeof(turn_rect)))) coop_party_ui_close();
+    int start=left+PARTY_WIDTH+8;
+    TigRect next_turns=coop_hud_rect(HUD_TURNS,(TigRect){start,44,SDL_min(hrp_iso_window_width_get()-start-8,turn_width),turn_height},360,turn_height);
+    if (party != TIG_WINDOW_HANDLE_INVALID && (panel!=portrait_panel || memcmp(&party_rect, &next_party, sizeof(party_rect)) || memcmp(&turn_rect, &next_turns, sizeof(turn_rect)))) coop_party_ui_close();
+    portrait_panel=panel;
     member_count = count; memcpy(members, roster, count * sizeof(*members));
     if (party == TIG_WINDOW_HANDLE_INVALID) {
         party_rect = next_party; turn_rect = next_turns;
@@ -441,10 +486,44 @@ void coop_party_ui_tick(uint64_t now)
         if (tig_window_create(&data, &party) != TIG_OK) { party = TIG_WINDOW_HANDLE_INVALID; return; }
         data.rect = turn_rect; data.message_filter = turn_events;
         if (tig_window_create(&data, &turns) != TIG_OK) { turns = TIG_WINDOW_HANDLE_INVALID; coop_party_ui_close(); return; }
-        coop_hud_attach(HUD_PARTY,party); coop_hud_attach(HUD_TURNS,turns);
+        coop_hud_attach(portrait_panel,party); coop_hud_attach(HUD_TURNS,turns);
     }
     if (state.generation != generation) { generation = state.generation; page = 0; drawn = 0; }
-    if (coop_hud_changed(HUD_PARTY) || coop_hud_changed(HUD_TURNS)) drawn=0;
-    if (!drawn || now - drawn >= 200) { draw_party(&state); draw_turns(&state); drawn = now; }
+    bool portraits_changed=coop_hud_changed(portrait_panel),turns_changed=coop_hud_changed(HUD_TURNS);
+    if (!drawn || portraits_changed || turns_changed || now - drawn >= 150) {
+        /* Only reuse pixels. Hit tests always resolve the live actors. */
+        static PortraitState previous[4];
+        static CombatCampaignState last;
+        static SDL_Scancode shortcut;
+        PortraitState current[4];
+        memset(current,0,sizeof(current));
+        for (unsigned i=0;i<count;i++) {
+            PortraitState* entry=&current[i];
+            int64_t actor=member_actor(members[i]);
+            if (!actor || !obj_handle_is_valid(actor)) continue;
+            entry->actor=actor;
+            actor_name(actor,entry->name,sizeof(entry->name));
+            intgame_examine_portrait(player_get_local_pc_obj(),actor,&entry->portrait);
+            entry->hp=object_hp_current(actor); entry->hp_max=object_hp_max(actor);
+            entry->fp=critter_fatigue_current(actor); entry->fp_max=critter_fatigue_max(actor);
+            entry->statuses=coop_party_ui_statuses(actor);
+            entry->immortal=coop_engine_options_immortal(actor);
+            entry->active=state.active && state.actor==actor;
+            entry->local=actor==player_get_local_pc_obj();
+        }
+        bool changed=memcmp(current,previous,sizeof(current))!=0;
+        if (!drawn || portraits_changed || changed) {
+            draw_party(current);
+            memcpy(previous,current,sizeof(current));
+        }
+        if (!drawn || turns_changed || (changed && state.active) || shortcut!=coop_play_binding_key(19)
+            || last.turn_based!=state.turn_based || last.active!=state.active || last.points!=state.points
+            || last.actor!=state.actor || last.round!=state.round || last.order_count!=state.order_count
+            || memcmp(last.order,state.order,state.order_count*sizeof(state.order[0]))) {
+            draw_turns(&state);
+            last=state; shortcut=coop_play_binding_key(19);
+        }
+        drawn=now;
+    }
     update_tooltip(now);
 }

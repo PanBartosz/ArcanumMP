@@ -1,4 +1,62 @@
-# Protocol 59: QoL and performance sweep
+# Performance and interface measurements
+
+## Multiplayer and solo tools in 0.7.0
+
+2026-12-12. Four Linux engines, 1280×720, software SDL with a dummy display,
+one TCP relay, 64 staged idle NPCs, the compact log open, four movement
+commands and four self-casts. All peers moved, cast and remained connected.
+Use `python3 tools/benchmark_qol_network.py --binary PATH --output NEW_DIRECTORY`
+for each build with a prepared local content runtime. The harness stages the
+runtimes before connecting to avoid blocking the relay during file copies.
+
+The 30 Hz pump measures work from network polling through presentation,
+excluding its sleep, the debugger and the subsequent input drain. The table
+uses seconds 3–26. CPU time covers the main thread. The 16.67 ms threshold
+is a reference for frame budgeting. These timings do not measure display FPS
+or predict behavior on every map, graphics driver, link or machine.
+
+| Metric | 0.6.0 | 0.7.0 |
+| --- | ---: | ---: |
+| Host work, median | 4.29 ms | 1.30 ms |
+| Host work, p95 | 26.43 ms | 9.14 ms |
+| Host work, p99 | 29.45 ms | 10.15 ms |
+| Host CPU, p95 | 26.08 ms | 9.07 ms |
+| Host poll and runtime, p95 | 25.07 ms | 8.17 ms |
+| Host frames over 16.67 ms | 112 / 668 | 0 / 672 |
+| Three client p95 values | 5.10, 6.26, 5.57 ms | 3.64, 3.99, 3.88 ms |
+| Idle outbound, all clients | 26.40 kB/s | 20.20 kB/s |
+| Movement phase outbound | 24.83 kB/s | 19.73 kB/s |
+| Spell phase outbound | 38.52 kB/s | 32.77 kB/s |
+
+The relay counts protocol headers and payloads over seconds 3–9, 10–16 and
+18–24 respectively. Both runs used the same instrumentation. Earlier exploratory
+captures varied with other workloads, including an overloaded development run
+at 34.48 ms host p95. The paired measurements include CPU time to help
+distinguish engine work from scheduling delays. Each figure is from one run.
+
+The host rebuilds its list of NPC handles when the object pool changes, with
+a full traversal fallback for oversized lists. Positions, vitals and enemy
+checks still read live state. Unchanged player samples have a 150 ms refresh
+target per peer. Changes use the existing 50 ms sampling schedule. The regular
+200 ms world capture still checks live fields. It reuses field metadata, packs
+common fields into temporary storage and skips encoding unchanged sectors.
+Portrait and turn panels reuse unchanged pixels. The log formats visible rows
+and selected details, while search still covers its entire retained history.
+
+The native object check covered 7,867 objects and sector reloads. The
+21-stage connected commerce/save scenario passed with two Linux processes and
+two Windows executables under Wine. Seven retained four-player saves from
+0.3.0, 0.4.0, 0.5.0 and 0.6.0 loaded with their owners and map intact.
+The Polish solo check opened settings from Options, toggled extras, used
+the portrait, switched from the small log to inventory with B, checked both
+save buttons' queued F7/F8 releases, saved and reloaded through the native
+engine, reset zoom on disable and entered turn-based combat. The HUD review
+checked 800×600 and 1280×720 at 100% and 150% text, including the save strip,
+action bar, objectives, preview, log and AP clearance. Previously saved custom
+positions take priority. Use **Settings → HUD layout → Reset HUD positions
+and sizes** to adopt the new defaults.
+
+## Protocol 59 sweep
 
 2026-10-30. This pass measures and improves networking, rendering, animation
 presentation and UI fidelity. No campaign routes or quest progression were

@@ -40,6 +40,10 @@ for scale in [100,150]:
  shot('hud-%d'%scale);results[str(scale)]=inspect()
  G('coop_hud_log_state(0,1)');assert bool(E('coop_play_ui_open(PLAY_TAB_LOG)'))
  shot('log-%d'%scale);results[str(scale)]['log']=rect("'play_ui.c'::bounds")
+ strip=rect("'play_ui.c'::log_button_rect")
+ results[str(scale)]['strip']=strip
+ log=results[str(scale)]['log']
+ assert log['y']+log['height']<=strip['y'],(log,strip)
  # Exercise the real compact-row hit box and preserve the selected event.
  if bool(E("'play_ui.c'::compact")):
   gdb.execute('set $msg=(TigMessage*)calloc(1,sizeof(TigMessage))')
@@ -95,11 +99,6 @@ assert bool(E('coop_hud_store(HUD_PREVIEW,$custom)'));G('coop_hud_refresh()')
 sw,sh=map(int,os.environ['ARCMP_QOL_GEOMETRY'].split('x'))
 G('tig_mouse_set_position(%d,120)'%(sw-90));shot('custom-preview')
 assert rect("'modern_world.c'::preview_rect")=={'x':140,'y':200,'width':480,'height':150}
-# Paused presentation uses a staged controls view; no network session is claimed.
-gdb.execute("set 'runtime.c'::runtime->controls=(CoopControls*)calloc(1,sizeof(CoopControls))")
-gdb.execute("set 'runtime.c'::runtime->controls->view.paused=1")
-G('coop_play_pause_announce("Party paused")');shot('paused')
-gdb.execute("set 'runtime.c'::runtime->controls->view.paused=0")
 results['controls']={'title_drag':True,'corner_resize':True,'opacity':75,'reopened_geometry':resized,'custom_preview':True}
 G('coop_party_ui_close()')
 gdb.execute("set 'runtime.c'::runtime=$saved_runtime")

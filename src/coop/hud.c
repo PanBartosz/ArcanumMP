@@ -18,7 +18,7 @@ static struct {
 static const char* names[HUD_COUNT] = {
     "Compact combat log", "Expanded combat log", "Play tools", "Extra action rows",
     "Quest tracker", "Turn order", "Party portraits", "Pause banner", "Combat preview",
-    "Combat log button", "Hover tooltips", "Conversation panel"
+    "Combat log button", "Hover tooltips", "Conversation panel", "Solo portrait"
 };
 int coop_hud_text_width(const char* text)
 {

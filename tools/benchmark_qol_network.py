@@ -5,6 +5,7 @@ Stages an isolated crowd/movement/effect scene, never a campaign route. Uses
 the existing native capture pump; reports actual wire bytes by message type.
 """
 import argparse
+import csv
 import asyncio
 from collections import Counter
 import json
@@ -76,7 +77,7 @@ async def run(args):
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     helper = output/'pump.so'
-    subprocess.run(['cc','-shared','-fPIC','-g','-O2',str(ROOT/'tools/showcase/pump.c'),'-o',str(helper)],check=True)
+    subprocess.run(['cc','-shared','-fPIC','-g','-O2','-DARCMP_FRAME_TIMES',str(ROOT/'tools/showcase/pump.c'),'-o',str(helper)],check=True)
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         port=sock.getsockname()[1]
@@ -84,10 +85,13 @@ async def run(args):
     server=await asyncio.start_server(relay.connection,'127.0.0.1',0)
     relay_port=server.sockets[0].getsockname()[1]
     games=[]
+    # Populate every runtime before starting the relay. Slow file copies can
+    # otherwise block the asyncio loop long enough to time out the first peer.
+    for index in range(4):
+        prepare(args.content_runtime.resolve(),output/f'runtime-{index}',args.binary.resolve())
     try:
         for index in range(4):
             runtime=output/f'runtime-{index}'
-            prepare(args.content_runtime.resolve(),runtime,args.binary.resolve())
             script=output/f'peer-{index}.gdb'
             script.write_text('''set pagination off
 set confirm off
@@ -121,6 +125,16 @@ quit
         assert all(p['move_observed_ms'] is not None for p in reports),reports
         phases={}
         start=reports[0]['started']
+        for i,peer in enumerate(reports):
+            with (output/f'runtime-{i}/times.csv').open() as stream:
+                frames=[row for row in csv.reader(stream,quoting=csv.QUOTE_NONNUMERIC) if 3 < row[0]-start < 26]
+            assert frames
+            summary={'frames':len(frames),'over_16_67_ms':sum(row[4]>16.67 for row in frames)}
+            for column,name in enumerate(('network','simulation_ui','render','total','network_cpu','total_cpu'),1):
+                times=sorted(row[column] for row in frames)
+                summary[name+'_ms']={str(p):times[(len(times)-1)*p//100] for p in (50,95,99)}
+            peer['frame_work']=summary
+            print('Player',i,summary)
         for name,a,b in [('idle',3,9),('movement',10,16),('effects',18,24)]:
             events=[e for e in relay.events if start+a<=e[0]<start+b]
             directions={}

@@ -9062,7 +9062,7 @@ void intgame_map_pan_tick(void)
     IntgameMode mode = intgame_mode_get();
     bool changed_mode = mode != intgame_pan_mode;
     intgame_pan_mode = mode;
-    if (!tig_get_active() || !intgame_interface_is_visible() || mainmenu_ui_is_active() || coop_lobby_is_open() || map_is_clearing_objects()
+    if (!coop_play_enabled() || !tig_get_active() || !intgame_interface_is_visible() || mainmenu_ui_is_active() || coop_lobby_is_open() || map_is_clearing_objects()
         || !intgame_mode_supports_scrolling(mode) || changed_mode || !down
         || tig_mouse_button_is_down(TIG_MOUSE_BUTTON_LEFT) || tig_mouse_button_is_down(TIG_MOUSE_BUTTON_RIGHT)) {
         intgame_panning = false; return;

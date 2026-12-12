@@ -17,6 +17,7 @@ void follower_ui_update_obj(int64_t obj);
 void follower_ui_refresh(void);
 void follower_ui_tick(uint64_t now);
 bool follower_ui_is_visible(void);
+bool follower_ui_has_portraits(void);
 const char* follower_ui_control_hint(tig_button_handle_t button);
 void follower_ui_hide(void);
 void follower_ui_show(void);

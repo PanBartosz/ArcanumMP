@@ -3,12 +3,13 @@
 **Arcanum's original campaign, with four-player LAN co-op and a customizable UI.**
 
 Native Linux and Windows executables support cross-play. Each player controls
-their own character while the host runs the shared campaign. The new
-playability tools also support single-player use.
+their own character while the host runs the shared campaign. For solo play,
+open **Options → Playability settings → General → Single-player extras**.
+This switch starts off. You can turn it on for an existing character.
 
 [Website & trailer](https://panbartosz.github.io/ArcanumMP/) ·
-[Download for Windows](https://github.com/PanBartosz/ArcanumMP/releases/download/v0.6.0/ArcanumMP-v0.6.0-Windows-x86_64.zip) ·
-[Download for Linux](https://github.com/PanBartosz/ArcanumMP/releases/download/v0.6.0/ArcanumMP-v0.6.0-Linux-x86_64.tar.gz)
+[Download for Windows](https://github.com/PanBartosz/ArcanumMP/releases/download/v0.7.0/ArcanumMP-v0.7.0-Windows-x86_64.zip) ·
+[Download for Linux](https://github.com/PanBartosz/ArcanumMP/releases/download/v0.7.0/ArcanumMP-v0.7.0-Linux-x86_64.tar.gz)
 
 ![ArcanumMP: four connected game instances](site/assets/images/poster.jpg)
 
@@ -70,7 +71,8 @@ the [player guide](docs/PLAYER_GUIDE.md) covers play, saving and reconnection.
 
 ## Useful controls
 
-These are defaults; playability commands can be rebound in **B → Settings**.
+Rebind commands in **B → Settings → Key bindings**. In solo, enable the extras
+first. The save buttons follow the current game mode.
 
 | Action | Control |
 | --- | --- |
@@ -78,11 +80,12 @@ These are defaults; playability commands can be rebound in **B → Settings**.
 | Combat log | F11 or the journal-and-sword button |
 | Items, actions, quests, crafting and settings | B |
 | Move/resize custom panels | UI button beside the log toggle |
-| Individual panel transparency | B → Settings |
+| Individual panel transparency | B → Settings → HUD layout |
 | Extra action rows | Grave / backtick |
 | Interaction labels / temporary party ping | Left Alt / Backslash |
 | Zoom / pan the world | Mouse wheel / middle-button drag |
 | Shared quick save / propose quick load | F9 / F10 |
+| Solo quick save / load last save | F7 / F8 |
 | Widescreen, UI size and interaction speed | Options → Video |
 
 Widescreen and UI-size changes apply after restart. See
@@ -91,7 +94,7 @@ Widescreen and UI-size changes apply after restart. See
 
 ## Compatibility
 
-**Latest release: v0.6.0.** All players should use matching mod builds
+**Latest release: v0.7.0.** All players should use matching mod builds
 and game data. Keep your saves, player identity and settings when updating.
 The prebuilt Linux executable requires glibc 2.44 or newer; older distributions
 can use the [source build](docs/BUILDING.md). Both bundles target x86-64.

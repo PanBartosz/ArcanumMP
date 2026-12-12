@@ -34,6 +34,7 @@ typedef struct TrackedObject {
 } TrackedObject;
 struct CoopWorldTracker {
     int map;
+    uint64_t generation;
     CoopSectorTracker* sectors;
     unsigned count;
     unsigned capacity;
@@ -152,8 +153,11 @@ bool coop_world_capture(CoopWorldTracker* tracker, uint8_t** out, size_t* out_si
     bool good = true;
     int64_t handle;
     int iterator;
-    if (obj_inst_first(&handle, &iterator)) do {
-            live_objects++;
+    /* Normally one pass can update and mark objects together. If the pool
+     * changed, preflight eviction first so replaced sectors free capacity
+     * before new records are admitted. The second pass still reads all fields. */
+    uint64_t generation = obj_pool_generation();
+    if (generation != tracker->generation && obj_inst_first(&handle, &iterator)) do {
             CoopObjectId id;
             if (!coop_object_id_from_engine(obj_get_id(handle), &id)) {
                 fprintf(stderr,"ARCMP world capture invalid identity handle=%lld type=%d\n",(long long)handle,obj_field_int32_get(handle,OBJ_F_TYPE));
@@ -163,8 +167,10 @@ bool coop_world_capture(CoopWorldTracker* tracker, uint8_t** out, size_t* out_si
             int index = find_tracked(tracker, id);
             if (index >= 0) tracker->objects[index].present = true;
         } while (obj_inst_next(&handle, &iterator));
-    forget_absent(tracker, true);
+    if (generation != tracker->generation) forget_absent(tracker, true);
+    tracker->generation = generation;
     if (obj_inst_first(&handle, &iterator)) do {
+            live_objects++;
             size_t length;
             uint8_t* object = coop_engine_object_export_fields(handle, &length, tracker->separate_pc_poses);
             CoopObjectId id;

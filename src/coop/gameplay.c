@@ -61,6 +61,8 @@ typedef struct GameplayPeer {
     uint32_t sequence;
     uint32_t result;
     bool accepted;
+    uint8_t last_pose[POSES_SIZE - 8];
+    uint64_t pose_sent_at;
     bool final_pose_sent;
     bool finish_sent;
     bool finished;
@@ -96,6 +98,10 @@ struct CoopGameplay {
     uint32_t received_revision;
     uint32_t npc_revision, received_npc_revision, cursor_pose, npc_cursor;
     unsigned combat_engaged;
+    uint64_t npc_generation;
+    unsigned npc_count;
+    int64_t npc_handles[NPC_POSE_CACHE];
+    bool npc_overflow;
     NpcPose npc_poses[NPC_POSE_CACHE];
     uint32_t roster_revision;
     uint32_t command_sequence;
@@ -484,6 +490,8 @@ static bool receive_poses(CoopGameplay* g, const uint8_t* p, size_t size)
             || (int32_t)read_u32(pose + 24) < -1024 || (int32_t)read_u32(pose + 24) > 1024
             || (int32_t)read_u32(pose + 28) < -1024 || (int32_t)read_u32(pose + 28) > 1024) return false;
     }
+    int64_t local = player_get_local_pc_obj();
+    bool health_changed = false, fatigue_changed = false;
     for (unsigned i = 0; i < COOP_MAX_PLAYERS; i++) {
         int64_t obj = coop_campaign_object(i);
         if (!obj) continue;
@@ -494,16 +502,24 @@ static bool receive_poses(CoopGameplay* g, const uint8_t* p, size_t size)
         unsigned flags = ((unsigned)read_u32(pose + 36) & ~local_flags)
             | ((unsigned)obj_field_int32_get(obj, OBJ_F_FLAGS) & local_flags);
         replica_visual_field_set(obj, OBJ_F_FLAGS, (int)flags);
-        obj_field_int32_set(obj, OBJ_F_HP_DAMAGE, (int32_t)read_u32(pose + 40));
-        obj_field_int32_set(obj, OBJ_F_CRITTER_FATIGUE_DAMAGE, (int32_t)read_u32(pose + 44));
+        int hp = (int32_t)read_u32(pose + 40);
+        if (obj_field_int32_get(obj, OBJ_F_HP_DAMAGE) != hp) {
+            obj_field_int32_set(obj, OBJ_F_HP_DAMAGE, hp);
+            if (obj == local) health_changed = true;
+        }
+        int fatigue = (int32_t)read_u32(pose + 44);
+        if (obj_field_int32_get(obj, OBJ_F_CRITTER_FATIGUE_DAMAGE) != fatigue) {
+            obj_field_int32_set(obj, OBJ_F_CRITTER_FATIGUE_DAMAGE, fatigue);
+            if (obj == local) fatigue_changed = true;
+        }
     }
     g->received_revision = read_u32(p + 4);
     g->last_pose_at = g->now;
     /* Pose packets only change appearance and vitals. Rebuilding the rotating
      * controls 20 times per second erased client spell/skill descriptions and
      * disrupted hover/press state. Ability controls refresh on actual edits. */
-    intgame_draw_bar(INTGAME_BAR_HEALTH);
-    intgame_draw_bar(INTGAME_BAR_FATIGUE);
+    if (health_changed) intgame_draw_bar(INTGAME_BAR_HEALTH);
+    if (fatigue_changed) intgame_draw_bar(INTGAME_BAR_FATIGUE);
     return true;
 }
 static bool receive_npc_poses(CoopGameplay* g, const uint8_t* p, size_t size)
@@ -530,8 +546,14 @@ static bool receive_npc_poses(CoopGameplay* g, const uint8_t* p, size_t size)
             (int32_t)read_u32(pose + 25), (int32_t)read_u32(pose + 29), read_u32(pose + 33));
         const unsigned local = OF_TEXT | OF_TEXT_FLOATER | OF_HAS_OVERLAYS | OF_HAS_UNDERLAYS;
         replica_visual_field_set(obj, OBJ_F_FLAGS, (read_u32(pose + 37) & ~local) | (obj_field_int32_get(obj, OBJ_F_FLAGS) & local));
-        obj_field_int32_set(obj, OBJ_F_HP_DAMAGE, (int32_t)read_u32(pose + 41));
-        obj_field_int32_set(obj, OBJ_F_CRITTER_FATIGUE_DAMAGE, (int32_t)read_u32(pose + 45));
+        int hp = (int32_t)read_u32(pose + 41);
+        if (obj_field_int32_get(obj, OBJ_F_HP_DAMAGE) != hp) {
+            obj_field_int32_set(obj, OBJ_F_HP_DAMAGE, hp);
+        }
+        int fatigue = (int32_t)read_u32(pose + 45);
+        if (obj_field_int32_get(obj, OBJ_F_CRITTER_FATIGUE_DAMAGE) != fatigue) {
+            obj_field_int32_set(obj, OBJ_F_CRITTER_FATIGUE_DAMAGE, fatigue);
+        }
         replica_visual_field_set(obj, OBJ_F_CRITTER_FLAGS, (int32_t)read_u32(pose + 49));
     }
     g->received_npc_revision = read_u32(p + 4);
@@ -597,6 +619,41 @@ static bool send_npc_batch(CoopGameplay* g, uint8_t slot, uint8_t* bytes, NpcPos
     for (unsigned i = 0; i < count; i++) entries[i]->pending &= (uint8_t)~(1u << slot);
     return true;
 }
+/* Keep only handles. Each pass still reads live positions, flags, targets
+ * and vitals. A spawn, deletion or sector change invalidates the entire list.
+ * Oversized maps retain the unbounded iterator. */
+static void refresh_npc_handles(CoopGameplay* g)
+{
+    uint64_t generation = obj_pool_generation();
+    if (g->npc_generation == generation) return;
+    g->npc_generation = generation;
+    g->npc_count = 0;
+    g->npc_overflow = false;
+    int64_t object;
+    int iterator;
+    if (obj_inst_first(&object, &iterator)) do {
+        if (obj_field_int32_get(object, OBJ_F_TYPE) != OBJ_TYPE_NPC) continue;
+        if (g->npc_count == NPC_POSE_CACHE) { g->npc_overflow = true; break; }
+        g->npc_handles[g->npc_count++] = object;
+    } while (obj_inst_next(&object, &iterator));
+}
+static int64_t next_npc(CoopGameplay* g, int* cursor)
+{
+    if (g->npc_overflow) {
+        int64_t obj;
+        bool more = *cursor < 0 ? obj_inst_first(&obj, cursor) : obj_inst_next(&obj, cursor);
+        while (more) {
+            if (obj_field_int32_get(obj, OBJ_F_TYPE) == OBJ_TYPE_NPC) return obj;
+            more = obj_inst_next(&obj, cursor);
+        }
+        return 0;
+    }
+    while ((unsigned)++*cursor < g->npc_count) {
+        int64_t obj = g->npc_handles[*cursor];
+        if (obj_handle_is_valid(obj)) return obj;
+    }
+    return 0;
+}
 static void send_npc_poses(CoopGameplay* g)
 {
     uint8_t recipients = 0;
@@ -606,10 +663,10 @@ static void send_npc_poses(CoopGameplay* g)
         if (i && g->peers[i].present && g->peers[i].started) recipients |= (uint8_t)(1u << i);
     }
     if (!recipients) return;
-    int64_t object; int iterator;
-    if (obj_inst_first(&object, &iterator)) do {
-        if (obj_field_int32_get(object, OBJ_F_TYPE) != OBJ_TYPE_NPC
-            || (obj_field_int32_get(object, OBJ_F_FLAGS) & (OF_OFF | OF_DESTROYED | OF_EXTINCT | OF_INVENTORY))) continue;
+    refresh_npc_handles(g);
+    int64_t object; int iterator = -1;
+    while ((object = next_npc(g, &iterator)) != 0) {
+        if (obj_field_int32_get(object, OBJ_F_FLAGS) & (OF_OFF | OF_DESTROYED | OF_EXTINCT | OF_INVENTORY)) continue;
         bool nearby = false;
         for (unsigned i = 0; i < COOP_MAX_PLAYERS && !nearby; i++)
             nearby = party[i] && object_dist(party[i], object) <= 64;
@@ -633,7 +690,7 @@ static void send_npc_poses(CoopGameplay* g)
             entry->pending |= recipients; entry->refreshed_at = g->now;
         }
         entry->seen_at = g->now;
-    } while (obj_inst_next(&object, &iterator));
+    }
 
     /* Preserve unsent changes per peer, send only the newest sample after
      * backpressure, and rotate crowded scenes so late actors cannot starve. */
@@ -661,16 +718,24 @@ static void send_npc_poses(CoopGameplay* g)
 static void refresh_combat_presentation(CoopGameplay* g)
 {
     if (g->host && !combat_turn_based_is_active() && !g->paused && !g->finishing) {
-        bool danger = false; int64_t obj; int iterator;
-        if (obj_inst_first(&obj, &iterator)) do {
-            if (!combat_is_party_enemy(obj) || critter_is_unconscious(obj)) continue;
-            for (unsigned i = 0; i < COOP_MAX_PLAYERS; i++) {
-                int64_t pc = coop_campaign_object(i);
-                if (pc && object_dist(pc, obj) <= 32) danger = true;
-            }
-        } while (obj_inst_next(&obj, &iterator));
+        bool danger = false, armed = false;
+        int64_t pcs[COOP_MAX_PLAYERS];
         for (unsigned i = 0; i < COOP_MAX_PLAYERS; i++) {
-            int64_t pc = coop_campaign_object(i); if (!pc) continue;
+            pcs[i] = coop_campaign_object(i);
+            if (pcs[i] && combat_critter_is_combat_mode_active(pcs[i])) armed = true;
+        }
+        if (armed || g->combat_engaged) {
+            refresh_npc_handles(g);
+            int iterator = -1;
+            int64_t obj;
+            while (!danger && (obj = next_npc(g, &iterator)) != 0) {
+                if (!combat_is_party_enemy(obj) || critter_is_unconscious(obj)) continue;
+                for (unsigned i = 0; i < COOP_MAX_PLAYERS && !danger; i++)
+                    danger = pcs[i] && object_dist(pcs[i], obj) <= 32;
+            }
+        }
+        for (unsigned i = 0; i < COOP_MAX_PLAYERS; i++) {
+            int64_t pc = pcs[i]; if (!pc) continue;
             if (danger && combat_critter_is_combat_mode_active(pc)) g->combat_engaged |= 1u << i;
             if (!danger && (g->combat_engaged & (1u << i)) && combat_can_exit_combat_mode(pc)
                 && !anim_is_attacking(pc, 0, OBJ_HANDLE_NULL)) {
@@ -1021,7 +1086,15 @@ static void gameplay_poll(CoopGameplay* g, uint64_t now)
                 write_u32(finish + 8, g->next_epoch);
                 g->peers[i].finish_sent = coop_session_send(g->session, i, GAME_FINISH, finish, sizeof(finish));
             } else if (!finalizing) {
-                coop_session_send(g->session, i, GAME_POSES, p, sizeof(p));
+                /* Suppress duplicate samples only. Keep the heartbeat within
+                 * the blend window and retry each peer independently. */
+                GameplayPeer* peer = &g->peers[i];
+                if ((!peer->pose_sent_at || g->now - peer->pose_sent_at >= 150
+                        || memcmp(peer->last_pose, p + 8, sizeof(peer->last_pose)))
+                    && coop_session_send(g->session, i, GAME_POSES, p, sizeof(p))) {
+                    memcpy(peer->last_pose, p + 8, sizeof(peer->last_pose));
+                    peer->pose_sent_at = g->now;
+                }
             }
         }
     /* Owner poses/results enter the queue ahead of cosmetic NPC traffic. */

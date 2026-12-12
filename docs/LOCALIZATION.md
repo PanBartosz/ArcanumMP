@@ -5,8 +5,8 @@ played with friends who use English. The language choice is local and takes
 effect after restarting the game. Everyone still needs the same ArcanumMP build
 and matching original game data and gameplay patches.
 
-Open **B → Settings → Language (restart)** or the original **Options → Audio**
-tab. With the Polish interface these are **Ustawienia → Język**. Choose
+Open **B → Settings → General → Language (restart)** or the original **Options → Audio**
+tab. With the Polish interface these are **Ustawienia → Ogólne → Język**. Choose
 **Original (English)** to return to the original text. Preserve
 `arcmp-language.cfg` and your `languages/` directory when updating the game.
 

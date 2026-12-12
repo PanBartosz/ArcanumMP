@@ -6,6 +6,20 @@ All players should use matching executables and game data. Current compatibility
 
 ## Unreleased
 
+### v0.7.0 — smoother co-op and optional solo tools
+
+- In **Options → Playability settings → General**, turn on **Single-player
+  extras** for an existing or new solo character. The switch starts off.
+  Use your portrait, turn order, log, search, labels, camera controls,
+  extra actions and combat previews. Save and load use native F7/F8 in solo.
+- Browse grouped settings, scroll long lists by page, and inspect health and
+  fatigue from the turn order. The default compact log keeps the save icons
+  accessible and shows new events sooner. Custom positions are preserved.
+- Reduce host work when checking NPCs and synchronizing the world. Send changed
+  player poses at the usual cadence and fewer identical samples. Keep the
+  protocol and existing campaign saves compatible.
+- See [measurements and test scope](docs/QOL_BENCHMARKS.md#multiplayer-and-solo-tools-in-070).
+
 ### v0.6.0 — stack transfers, visible sewer corpses and quick-save history
 
 - Confirm the selected ammunition quantity through asynchronous host pricing.

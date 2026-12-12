@@ -1,8 +1,9 @@
 # Protocol57: playability tools
 
 Update the host and every client together. Existing campaign saves remain
-readable. The additions work in ordinary single-player as well as campaign
-co-op; pings and the shared pause policy apply to co-op.
+readable. In co-op the tools are always available. To use them in a solo game,
+choose **Options → Playability settings → General → Single-player extras**.
+This setting defaults to off. Solo keeps the original F7/F8 save controls.
 
 ## Opening the tools
 
@@ -75,20 +76,20 @@ to review changes since **Mark reviewed** was last used. Map and Journal open
 the original known information. The tracker can shorten objectives to fit;
 click it to read their complete descriptions.
 
-Settings offers independent100%,125% and150% text size, higher contrast,
+General offers independent 100%, 125% and 150% text size, higher contrast,
 relationship symbols, tooltip delay, label behavior, combat previews and the
 extra action bar. Text changes apply immediately, including native speech and
 single-player dialogue choices. Existing whole-UI scaling and widescreen
 settings remain under Options → Video.
 
-Current behavior (0.4.0): a spotted enemy, critical health, incapacitation or a
+Under **Combat**, a spotted enemy, critical health, incapacitation or a
 broken weapon can enter native turn-based combat. The host selects events and
 a 5–40-tile radius from a human PC; single-player uses personal settings. These
 triggers do not create pause holds or open F12. Pause changes combat timing.
 Settings also include personal critical-hit screen shake; native status floaters
 expire above characters in each player's language.
 
-Select a control binding in Settings and press its replacement key. A conflict
+Select a control binding in **Settings → Key bindings** and press its replacement key. A conflict
 swaps assignments; Escape cancels. **Reset key bindings** restores defaults.
 Bindings cover the tools, inventory, character, map/logbook, spells/skills,
 combat stance/timing, rest, schematics, Fate, party/save commands and native

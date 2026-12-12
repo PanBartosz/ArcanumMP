@@ -1,11 +1,11 @@
 # Current status
 
-Updated 2026-11-08. ArcanumMP implements four-player LAN co-op for the original
+Updated 2026-12-12. ArcanumMP implements four-player LAN co-op for the original
 campaign, with Linux/Windows cross-play and modern single-/multiplayer UI tools.
 
 | Item | State |
 | --- | --- |
-| Compatibility | Version 0.6.0, protocol 64; preserve older saves, profiles and verified content migrations |
+| Compatibility | Version 0.7.0, protocol 64; preserve older saves, profiles and verified content migrations |
 | File checks | Exclude native screenshots and generated/personal files; normalize unused prototype-ID bytes, retaining actual gameplay checks and proven older save identities; [details](FILE_COMPATIBILITY.md) |
 | Party controls | Three quick-save copies and host-catalog quick load, shared key/story scope (map/8 tiles), companion access, gold transfer, load votes and periodic/pre-travel autosaves; [guide](PLAYER_GUIDE.md) |
 | Latest gameplay build | Optimized Linux and Windows drop-ins; source revision recorded in each package |
@@ -31,6 +31,12 @@ through much of the first area has also been reported without major issues.
 Known limits: names/chat use printable ASCII; a running world does not migrate
 automatically to a new host. The reported black client map after crafting remains under observation; targeted
 native cave and Windows/Wine original-crafting checks have not reproduced it.
+
+In 0.7.0, **Options → Playability settings → General → Single-player extras**
+enables the personal HUD and controls in solo games. It defaults to off.
+The compact log leaves the save strip accessible. Multiplayer sends fewer
+duplicate player poses and reuses world and HUD work. See the
+[four-engine measurements](QOL_BENCHMARKS.md#multiplayer-and-solo-tools-in-070).
 
 The 0.6.0 correction batch covers native stack selection/trade/loot, clipped
 submerged corpses and three-copy quick saves with host-catalog load votes.

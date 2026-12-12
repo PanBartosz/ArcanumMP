@@ -156,12 +156,31 @@ static bool replica_export_element(void* entry, int index)
     replica_array_export.next = p + coop_object_element_size(replica_array_export.kind);
     return true;
 }
-static bool replica_export_field(Object* object, int field, CoopObjectField* out)
+/* Encoded fields only live until the enclosing object is written. Keep
+ * common scalar and array data together, with a heap fallback for large
+ * inventories, scripts and quest lists. */
+typedef struct ReplicaScratch {
+    uint8_t bytes[1024];
+    size_t used;
+    uint8_t* allocations[COOP_OBJECT_FIELDS];
+    unsigned count;
+} ReplicaScratch;
+static uint8_t* replica_reserve(ReplicaScratch* scratch, size_t size)
+{
+    if (size <= sizeof(scratch->bytes) - scratch->used) {
+        uint8_t* p = scratch->bytes + scratch->used;
+        scratch->used += size;
+        return p;
+    }
+    uint8_t* p = MALLOC(size);
+    if (p) scratch->allocations[scratch->count++] = p;
+    return p;
+}
+static bool replica_export_field(Object* object, int field, intptr_t* storage, ReplicaScratch* scratch, CoopObjectField* out)
 {
     int type = object_fields[field].type;
     uint8_t kind = replica_kind(type);
     if (!kind) return false;
-    intptr_t* storage = &object->data[sub_40D230(object, field)];
     uint8_t* bytes;
     size_t size;
     if (kind >= COOP_VALUE_ARRAY32) {
@@ -169,14 +188,14 @@ static bool replica_export_field(Object* object, int field, CoopObjectField* out
         unsigned count = array ? (unsigned)array->count : 0;
         if (count > COOP_OBJECT_ARRAY_LIMIT || (array && array->size != (int)replica_native_width(kind))) return false;
         size = 4 + count * (4 + coop_object_element_size(kind));
-        bytes = MALLOC(size);
+        bytes = replica_reserve(scratch, size);
+        if (!bytes) return false;
         coop_object_write32(bytes, count);
         if (array) {
             replica_array_export.kind = kind;
             replica_array_export.next = bytes + 4;
             replica_array_export.count = count;
             if (!sa_enumerate(&array, replica_export_element) || replica_array_export.count) {
-                FREE(bytes);
                 return false;
             }
         }
@@ -184,12 +203,14 @@ static bool replica_export_field(Object* object, int field, CoopObjectField* out
         const char* text = *(char**)storage;
         size = text ? strlen(text) : 0;
         if (size > 4096) return false;
-        bytes = MALLOC(size ? size : 1);
+        bytes = replica_reserve(scratch, size ? size : 1);
+        if (!bytes) return false;
         if (size) memcpy(bytes, text, size);
     } else {
         size = kind == COOP_VALUE_I32 ? 4 : kind == COOP_VALUE_I64 ? 8
                                                                    : COOP_OBJECT_ID_BYTES;
-        bytes = MALLOC(size);
+        bytes = replica_reserve(scratch, size);
+        if (!bytes) return false;
         ObjDataDescriptor descriptor = { 0 };
         descriptor.type = type;
         descriptor.ptr = storage;
@@ -212,7 +233,6 @@ static bool replica_export_field(Object* object, int field, CoopObjectField* out
         } else {
             CoopObjectId id;
             if (!coop_object_id_from_engine(descriptor.storage.oid, &id)) {
-                FREE(bytes);
                 return false;
             }
             memcpy(bytes, &id, sizeof(id));
@@ -228,26 +248,43 @@ uint8_t* coop_engine_object_export(int64_t handle, size_t* size)
 uint8_t* coop_engine_object_export_fields(int64_t handle, size_t* size, bool separate_pc_pose)
 {
     if (!size || !obj_handle_is_valid(handle) || obj_is_proto(handle)) return NULL;
-    CoopObjectState state = { 0 };
+    /* The schema is fixed. Keep a dense, ordered list of this type's
+     * valid fields. Walk overrides in their native packed order, including
+     * skipped pose slots, instead of recounting all earlier bits per field. */
+    static uint16_t fields[OBJ_TYPE_COUNT][OBJ_F_TOTAL_NORMAL];
+    static unsigned counts[OBJ_TYPE_COUNT];
+    CoopObjectState state;
+    state.count = 0;
+    ReplicaScratch scratch;
+    scratch.used = scratch.count = 0;
     if (!coop_object_id_from_engine(obj_get_id(handle), &state.id)) return NULL;
     Object* object = obj_lock(handle);
-    if (!coop_object_id_from_engine(object->prototype_oid, &state.prototype)) {
+    if ((unsigned)object->type >= OBJ_TYPE_COUNT || !coop_object_id_from_engine(object->prototype_oid, &state.prototype)) {
         obj_unlock(handle);
         return NULL;
     }
     state.type = (uint8_t)object->type;
     state.options = separate_pc_pose && object->type == OBJ_TYPE_PC ? COOP_OBJECT_SEPARATE_PC_POSE : 0;
+    uint16_t* schema = fields[state.type];
+    if (!counts[state.type]) {
+        for (int field = 1; field < OBJ_F_TOTAL_NORMAL; field++)
+            if (object_field_valid(state.type, field)) schema[counts[state.type]++] = (uint16_t)field;
+    }
     bool good = true;
-    for (int field = 1; good && field < OBJ_F_TOTAL_NORMAL; field++) {
-        if (!object_field_valid(object->type, field) || !sub_40D320(object, field)) continue;
+    int index = 0;
+    for (unsigned i = 0; good && i < counts[state.type]; i++) {
+        int field = schema[i];
+        if (!sub_40D320(object, field)) continue;
+        if (index >= object->num_fields) { good = false; break; }
+        intptr_t* slot = &object->data[index++];
         if (state.options && replica_pose_field(field)) continue;
-        good = state.count < COOP_OBJECT_FIELDS && replica_export_field(object, field, &state.fields[state.count]);
+        good = state.count < COOP_OBJECT_FIELDS
+            && replica_export_field(object, field, slot, &scratch, &state.fields[state.count]);
         if (good) state.count++;
     }
     obj_unlock(handle);
     uint8_t* bytes = good ? coop_object_state_encode(&state, size) : NULL;
-    for (unsigned i = 0; i < state.count; i++)
-        FREE((void*)state.fields[i].data);
+    for (unsigned i = 0; i < scratch.count; i++) FREE(scratch.allocations[i]);
     return bytes;
 }
 void coop_engine_object_discard(CoopStagedObject* state)

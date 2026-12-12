@@ -7,6 +7,8 @@
 
 void obj_pool_init(int size, bool editor);
 void obj_pool_exit(void);
+/* Membership only. Field edits do not change the type of an instance. */
+uint64_t obj_pool_generation(void);
 void* obj_pool_allocate(int64_t* obj_ptr);
 void* obj_pool_lock(int64_t obj);
 void obj_pool_unlock(int64_t obj);

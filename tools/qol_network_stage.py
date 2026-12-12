@@ -38,7 +38,7 @@ else:
  while not (out/'origin.json').exists():pump(.1)
 origin=json.loads((out/'origin.json').read_text())
 ox,oy,start=origin['x'],origin['y'],origin['start']
-G('iso_interface_refresh()');G('intgame_show()')
+G('iso_interface_refresh()');G('intgame_show()');G('coop_play_ui_open(PLAY_TAB_LOG)')
 initial=V('obj_field_int64_get($hero,OBJ_F_LOCATION)')
 sent=set();samples=[];request_at=None;observed_at=None
 while time.monotonic()-start<27:

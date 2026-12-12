@@ -55,7 +55,7 @@ static void show(Feedback* event)
 }
 static void emit(int64_t actor, const char* status, unsigned kind, bool active)
 {
-    if (drawing || !coop_authority_can_simulate() || !actor || !obj_handle_is_valid(actor)
+    if (drawing || !coop_play_enabled() || !coop_authority_can_simulate() || !actor || !obj_handle_is_valid(actor)
         || next == UINT32_MAX || (coop_runtime_session() && coop_runtime_phase() != COOP_RUNTIME_PLAYING)) return;
     Feedback event = { .sequence = next, .map = (uint32_t)map_current_map(),
         .expires = SDL_GetTicks() + LIFETIME, .kind = (uint8_t)kind, .active = active };

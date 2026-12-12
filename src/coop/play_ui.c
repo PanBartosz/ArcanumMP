@@ -26,6 +26,8 @@ static tig_window_handle_t window=TIG_WINDOW_HANDLE_INVALID,bar=TIG_WINDOW_HANDL
 static TigRect bounds,bar_rect,tracker_rect,log_button_rect,settings_link_rect;
 static unsigned window_element=HUD_TOOLS;
 static bool preserve_log_state,restore_log=true;
+enum { GENERAL, COMBAT_OPTIONS, LAYOUT, SHORTCUTS, SESSION_OPTIONS };
+static unsigned settings_group;
 static unsigned tab,first,selected,count,filter,assign_slot;
 static bool compact,wide,search_focus,note_focus,filter_craft,recent;
 static int capturing=-1;
@@ -43,8 +45,10 @@ static void text_input(bool active)
 static void refresh(void);
 static bool input(TigMessage* msg);
 static int row_height(void) { return compact ? coop_play_line_height()*2+4 : coop_play_line_height()+8; }
-static int list_top(void) { return compact ? 40 : tab==PLAY_TAB_SETTINGS ? 82 : 112; }
-static int list_bottom(void) { return bounds.height-(compact ? coop_play_line_height()+20 : 68); }
+static int list_top(void) { return compact ? 40 : 112; }
+/* The title and footer use fixed-size chrome even with 150% body text. */
+enum { COMPACT_CHROME = 72 };
+static int list_bottom(void) { return bounds.height-(compact ? COMPACT_CHROME-list_top() : 68); }
 static unsigned visible(void) { int n=(list_bottom()-list_top())/row_height(); return n>0 ? (unsigned)n : 1; }
 static int compact_log_width(void) { return SDL_clamp((hrp_iso_window_width_get()-224)/2,320,420); }
 static TigRect action_defaults(void)
@@ -87,15 +91,36 @@ static void box(tig_window_handle_t w,TigRect rect,bool active)
 {
     coop_hud_frame(w,rect,active);
 }
+static bool tools_available(void)
+{
+    return coop_play_enabled() && player_get_local_pc_obj() && !mainmenu_ui_is_active();
+}
+static void centered(tig_window_handle_t w,const char* label,TigRect r,MainMenuColor color)
+{
+    char caption[180]; snprintf(caption,sizeof(caption),"%s",label);
+    tig_font_handle_t font=coop_play_chrome_font(color);
+    coop_hud_text_fit(caption,sizeof(caption),r.width-6,font);
+    TigFont measure={.str=caption};
+    tig_font_push(font); tig_font_measure(&measure);
+    int pad=SDL_max(0,(r.width-measure.width)/2);
+    TigRect rect={r.x+pad,r.y+(r.height-18)/2,r.width-pad,18};
+    tig_window_text_write(w,caption,&rect); tig_font_pop();
+}
+static void draw_link(void)
+{
+    if (settings_link==TIG_WINDOW_HANDLE_INVALID) return;
+    TigRect r={0,0,settings_link_rect.width,settings_link_rect.height};
+    box(settings_link,r,true);
+    char title[180];
+    snprintf(title,sizeof(title),coop_tr("Playability settings   |   Single-player extras: %s"),
+        coop_play_pref(PLAY_PREF_SOLO) ? coop_tr("On") : coop_tr("Off"));
+    centered(settings_link,title,r,MM_COLOR_GOLD);
+}
 static void button(unsigned id,const char* label,int x,int y,int width)
 {
-    TigRect r={x,y,width,id>=10 && id<=15 ? 26 : coop_play_line_height()+8}; coop_hud_surface(window,HUD_ART_BUTTON,r,id==14 && log_follow);
-    if (id==14 || id==15) {
-        char caption[64]; snprintf(caption,sizeof(caption),"%s",label);
-        coop_hud_text_fit(caption,sizeof(caption),width-8,coop_play_chrome_font(MM_COLOR_GOLD));
-        tig_font_push(coop_play_chrome_font(MM_COLOR_GOLD));
-        TigRect text_rect={x+4,y+4,width-8,18}; tig_window_text_write(window,caption,&text_rect); tig_font_pop();
-    } else
+    TigRect r={x,y,width,id>=10 ? 26 : 29};
+    bool active=(id==14 && log_follow) || id==20+settings_group;
+    coop_hud_surface(window,HUD_ART_BUTTON,r,active);
     if (id>=10 && id<=13) {
         unsigned art=id==10 ? compact ? HUD_ART_EXPAND : HUD_ART_COMPACT
             : id==11 ? HUD_ART_WIDE : id==12 ? HUD_ART_CLOSE : HUD_ART_OPACITY;
@@ -107,7 +132,7 @@ static void button(unsigned id,const char* label,int x,int y,int width)
             tig_font_push(coop_play_chrome_font(MM_COLOR_GOLD));
             tig_window_text_write(window,label,&caption); tig_font_pop();
         }
-    } else text(label,x+6,y+3,width-12,MM_COLOR_GOLD);
+    } else centered(window,label,r,id>=20 && !active ? MM_COLOR_WHITE : MM_COLOR_GOLD);
     if (button_count<SDL_arraysize(buttons)) buttons[button_count++]=(Button){id,r};
 }
 static bool inside(TigRect r,int x,int y) { return x>=r.x && y>=r.y && x<r.x+r.width && y<r.y+r.height; }
@@ -119,7 +144,8 @@ void coop_play_ui_close(void)
         if (!preserve_log_state && tab==PLAY_TAB_LOG) coop_hud_log_state(false,compact);
         coop_hud_detach(window_element); tig_window_destroy(window);
     }
-    window=TIG_WINDOW_HANDLE_INVALID; search_focus=note_focus=false; capturing=-1; closing_key=SDL_SCANCODE_UNKNOWN; text_input(false);
+    if (search_focus || note_focus) text_input(false);
+    window=TIG_WINDOW_HANDLE_INVALID; search_focus=note_focus=false; capturing=-1; closing_key=SDL_SCANCODE_UNKNOWN;
 }
 void coop_play_ui_reset(void)
 {
@@ -131,25 +157,36 @@ void coop_play_ui_reset(void)
         *windows[i]=TIG_WINDOW_HANDLE_INVALID;
     }
 }
+static TigRect strip_bounds(void)
+{
+    int sw=hrp_iso_window_width_get(),sh=hrp_iso_window_height_get();
+    int bottom=sh-(combat_turn_based_is_active() ? 194 : 166);
+    TigRect actions=action_defaults();
+    if (coop_play_pref(PLAY_PREF_BAR) && actions.x+actions.width>sw-174) bottom=actions.y-4;
+    return coop_hud_rect(HUD_LOG_BUTTON,(TigRect){sw-168,bottom-44,156,44},148,36);
+}
+static TigRect compact_bounds(void)
+{
+    int sw=hrp_iso_window_width_get(),width=compact_log_width();
+    int bottom=hrp_iso_window_height_get()-(combat_turn_based_is_active() ? 194 : 166);
+    TigRect actions=action_defaults(),strip=strip_bounds();
+    if (coop_play_pref(PLAY_PREF_BAR) && actions.x+actions.width>sw-width-16) bottom=SDL_min(bottom,actions.y-4);
+    if (strip.x+strip.width>sw-width-16 && strip.y+strip.height>bottom-240 && strip.y>=200)
+        bottom=SDL_min(bottom,strip.y-4);
+    int top=114;
+    if (tracker!=TIG_WINDOW_HANDLE_INVALID && tracker_rect.x+tracker_rect.width>sw-width-12)
+        top=SDL_max(top,tracker_rect.y+tracker_rect.height+3);
+    int chrome=COMPACT_CHROME;
+    int height=chrome+SDL_clamp((bottom-top-chrome)/row_height(),1,3)*row_height();
+    return coop_hud_rect(HUD_LOG_COMPACT,(TigRect){sw-width-12,SDL_max(80,bottom-height),width,height},320,chrome+row_height());
+}
 static bool create_window(void)
 {
     int sw=hrp_iso_window_width_get(),sh=hrp_iso_window_height_get();
     int width=SDL_min(sw-40,wide ? 1120 : 760),height=SDL_min(sh-115,570);
     window_element=compact ? HUD_LOG_COMPACT : tab==PLAY_TAB_LOG ? HUD_LOG : HUD_TOOLS;
     TigRect fallback={(sw-width)/2,(sh-height)/2,width,height};
-    if (compact) {
-        int line=coop_play_line_height();
-        int margin=combat_turn_based_is_active() ? 194 : 166;
-        width=compact_log_width();
-        TigRect actions=bar!=TIG_WINDOW_HANDLE_INVALID ? bar_rect : action_defaults();
-        bool overlaps=actions.x+actions.width>sw-width-16 && actions.x<sw-4;
-        int bottom=sh-margin-(coop_play_pref(PLAY_PREF_BAR) && overlaps ? actions.height : 0)-8;
-        int top=tracker!=TIG_WINDOW_HANDLE_INVALID ? SDL_max(114,tracker_rect.y+tracker_rect.height+8) : 114;
-        int chrome=2*line+44,events=SDL_clamp((bottom-top-chrome)/row_height(),1,3);
-        height=chrome+events*row_height();
-        fallback=(TigRect){sw-width-12,SDL_max(80,bottom-height),width,height};
-    }
-    bounds=coop_hud_rect(window_element,fallback,compact ? 320 : 760,compact ? 2*coop_play_line_height()+44+row_height() : 320);
+    bounds=compact ? compact_bounds() : coop_hud_rect(window_element,fallback,760,320);
     TigWindowData d={.flags=TIG_WINDOW_MESSAGE_FILTER|TIG_WINDOW_ALWAYS_ON_TOP,.rect=bounds,.message_filter=input,.background_color=tig_color_make(24,22,18)};
     if (tig_window_create(&d,&window)!=TIG_OK) { window=TIG_WINDOW_HANDLE_INVALID; return false; }
     coop_hud_attach(window_element,window);
@@ -157,12 +194,12 @@ static bool create_window(void)
 }
 bool coop_play_ui_open(unsigned requested)
 {
-    if (requested>=PLAY_TABS || (!player_get_local_pc_obj() && requested!=PLAY_TAB_SETTINGS)) return false;
+    if (requested>=PLAY_TABS || (requested!=PLAY_TAB_SETTINGS && !tools_available())) return false;
     if (window!=TIG_WINDOW_HANDLE_INVALID && tab==requested) { coop_play_ui_close(); return true; }
-    coop_play_ui_close(); tab=requested; first=selected=filter=0; detail_scroll=0; log_follow=coop_play_pref(PLAY_PREF_LOG_FOLLOW)!=0;
+    coop_play_ui_close(); tab=requested; settings_group=GENERAL; first=selected=filter=0; detail_scroll=0; log_follow=coop_play_pref(PLAY_PREF_LOG_FOLLOW)!=0;
     log_read_end=coop_play_event_end();
     compact=requested==PLAY_TAB_LOG && coop_hud_log_compact(); *query=0; *feedback=0; count=0;
-    coop_play_data_bind(); snprintf(note_edit,sizeof(note_edit),"%s",coop_play_note());
+    snprintf(note_edit,sizeof(note_edit),"%s",tools_available() ? coop_play_note() : "");
     if (!create_window()) return false;
     if (tab==PLAY_TAB_LOG) coop_hud_log_state(true,compact);
     refresh(); return true;
@@ -171,6 +208,10 @@ static void settings_rows(void)
 {
     const char* names[]={coop_tr("Text size"),coop_tr("High contrast"),coop_tr("Toggle Alt labels"),coop_tr("Hide empty containers"),coop_tr("Relationship symbols"),coop_tr("Combat previews"),coop_tr("Extra action bar"),coop_tr("Tooltip delay")};
     count=0;
+    PlayRow solo={.id=PLAY_PREF_SOLO,.available=true};
+    snprintf(solo.name,sizeof(solo.name),coop_tr("Single-player extras: %s"),coop_play_pref(PLAY_PREF_SOLO) ? coop_tr("On") : coop_tr("Off"));
+    snprintf(solo.detail,sizeof(solo.detail),"%s",coop_tr("Click to enable or disable the combat log, portrait, turn order, tooltips, zoom and play tools in single-player. The journal and tools use F11 and B by default. Solo games keep their own saves. Multiplayer always includes these features."));
+    rows[count++]=solo;
     for (unsigned i=0;i<SDL_arraysize(names);i++) {
         PlayRow row={.id=(int)i,.available=true}; int value=coop_play_pref(i);
         if (i==PLAY_PREF_TEXT) snprintf(row.name,sizeof(row.name),"%s: %d%%",names[i],value);
@@ -227,20 +268,40 @@ static void settings_rows(void)
     snprintf(layout.name,sizeof(layout.name),coop_tr("Language: %s (restart required)"),coop_tr(coop_language_name(coop_language_pending())));
     snprintf(layout.detail,sizeof(layout.detail),"%s",coop_tr("Language is personal. Each player can use a different translation in the same campaign. Restart the game after changing it."));rows[count++]=layout;
     for (unsigned i=0;i<HUD_COUNT;i++) {
-        if (i==HUD_PAUSE) continue;
+        if (i==HUD_PAUSE || (coop_campaign_active() ? i==HUD_SOLO_PORTRAIT : (i==HUD_DIALOGUE || i==HUD_PARTY))) continue;
         PlayRow row={.id=300+(int)i,.available=true};
         snprintf(row.name,sizeof(row.name),coop_tr("%s: %d%% transparent"),coop_hud_name(i),100-coop_hud_opacity(i));
         snprintf(row.detail,sizeof(row.detail),coop_tr("Individual transparency for %s. Click to cycle 0%%, 25%%, 50%% or 75%% transparency. Saved across game launches. Combat logs also have a percentage button in their title bar."),coop_hud_name(i)); rows[count++]=row;
     }
     for (unsigned i=0;i<coop_play_binding_count();i++) {
+        if (!coop_campaign_active() && (i==3 || i==17 || i==19)) continue;
         PlayRow row={.id=200+(int)i,.available=true};
-        snprintf(row.name,sizeof(row.name),"%s: %s",coop_play_binding_name(i),SDL_GetScancodeName(coop_play_binding_key(i)));
-        snprintf(row.detail,sizeof(row.detail),coop_tr("%s\nCurrent key: %s\n\nClick or press Enter, then press a replacement key. Escape cancels. Conflicting assignments swap so every command remains reachable. Text entry keeps ordinary typing."),coop_play_binding_name(i),SDL_GetScancodeName(coop_play_binding_key(i))); rows[count++]=row;
+        const char* command=coop_play_binding_name(i);
+        if (!coop_campaign_active()) {
+            if (i==15) command=coop_tr("Quick save");
+            if (i==16) command=coop_tr("Quick load");
+            if (i==18) command=coop_tr("Hide interface");
+        }
+        snprintf(row.name,sizeof(row.name),"%s: %s",command,SDL_GetScancodeName(coop_play_binding_key(i)));
+        snprintf(row.detail,sizeof(row.detail),coop_tr("%s\nCurrent key: %s\n\nClick or press Enter, then press a replacement key. Escape cancels. Conflicting assignments swap so every command remains reachable. Text entry keeps ordinary typing."),command,SDL_GetScancodeName(coop_play_binding_key(i))); rows[count++]=row;
     }
+    unsigned kept=0;
+    for (unsigned i=0;i<count;i++) {
+        int id=rows[i].id;
+        unsigned group=GENERAL;
+        if (id==PLAY_PREF_AUTOSAVE_MINUTES || id==PLAY_PREF_AUTOSAVE_TRAVEL || id==503 || id==PLAY_PREF_SHARED_NEARBY) group=SESSION_OPTIONS;
+        else if (id==PLAY_PREF_TURN_RADIUS || (id>=100 && id<200)) group=COMBAT_OPTIONS;
+        else if (id>=200 && id<300) group=SHORTCUTS;
+        else if (id>=300 && id!=402) group=LAYOUT;
+        if (group==settings_group) rows[kept++]=rows[i];
+    }
+    count=kept;
 }
 bool coop_play_autosave_settings_open(void)
 {
+    if (!coop_campaign_active()) return false;
     if ((window == TIG_WINDOW_HANDLE_INVALID || tab != PLAY_TAB_SETTINGS) && !coop_play_ui_open(PLAY_TAB_SETTINGS)) return false;
+    settings_group=SESSION_OPTIONS; first=selected=detail_scroll=0; refresh();
     for (unsigned i = 0; i < count; i++) if (rows[i].id == PLAY_PREF_AUTOSAVE_MINUTES) {
         selected = first = i; refresh(); break;
     }
@@ -256,8 +317,11 @@ static void log_rows(void)
         if ((filter==1 && mine && !(e->members&mine)) || (filter==2 && e->kind!=PLAY_COMBAT && e->kind!=PLAY_DEATH)
             || (filter==3 && e->kind!=PLAY_EFFECT)) continue;
         if (*query && !SDL_strcasestr(coop_tr_rendered(e->summary),query) && !SDL_strcasestr(coop_tr_rendered(e->details),query)) continue;
-        PlayRow row={.id=(int)e->sequence,.available=true}; snprintf(row.name,sizeof(row.name),"%s",coop_tr_rendered(e->summary));
-        snprintf(row.detail,sizeof(row.detail),coop_tr("%s\n\n%s\n\nEvent %u | Map %u"),coop_tr_rendered(e->summary),coop_tr_rendered(e->details),e->sequence,e->map); rows[count++]=row;
+        /* Keep history as sequence numbers. Format just the visible rows below. */
+        rows[count].id=(int)e->sequence;
+        rows[count].kind=e->kind;
+        rows[count].marked=false;
+        rows[count++].available=true;
     }
     if (anchor) for (unsigned i=0;i<count;i++) if (rows[i].id==anchor) { selected=i; break; }
     if (top_anchor) for (unsigned i=0;i<count;i++) if (rows[i].id==top_anchor) { first=i; break; }
@@ -277,6 +341,15 @@ static void refresh(void)
     if (selected>=count) selected=count ? count-1 : 0;
     if (first>selected) first=selected;
     if (selected>=first+visible()) first=selected-visible()+1;
+    if (first+visible()>count) first=count>visible() ? count-visible() : 0;
+    if (tab==PLAY_TAB_LOG) {
+        for (unsigned i=first;i<count && i<first+visible();i++) {
+            const PlayEvent* e=coop_play_event_at((uint32_t)rows[i].id);
+            snprintf(rows[i].name,sizeof(rows[i].name),"%s",coop_tr_rendered(e->summary));
+            if (!compact && i==selected) snprintf(rows[i].detail,sizeof(rows[i].detail),
+                coop_tr("%s\n\n%s\n\nEvent %u | Map %u"),rows[i].name,coop_tr_rendered(e->details),e->sequence,e->map);
+        }
+    }
     box(window,(TigRect){0,0,bounds.width,bounds.height},false); button_count=0;
     const char* titles[]={coop_tr("Combat log"),coop_tr("Inventory"),coop_tr("Abilities"),coop_tr("Quest notes"),coop_tr("Workshop"),coop_tr("Settings")};
     int title_width=bounds.width-(compact ? 144 : 180)-(tab==PLAY_TAB_LOG ? 74 : 0);
@@ -284,15 +357,27 @@ static void refresh(void)
     coop_hud_text_fit(heading,sizeof(heading),title_width-38,coop_play_chrome_font(MM_COLOR_GOLD));
     tig_font_push(coop_play_chrome_font(MM_COLOR_GOLD));
     TigRect heading_rect={30,9,title_width-38,20}; tig_window_text_write(window,heading,&heading_rect); tig_font_pop();
-    button(10,"",bounds.width-(compact ? 138 : 174),4,26);
+    if (tools_available()) button(10,"",bounds.width-(compact ? 138 : 174),4,26);
     if (!compact) button(11,"",bounds.width-138,4,26);
     char opacity[32]; snprintf(opacity,sizeof(opacity),"%d%%",coop_hud_opacity(window_element));
     button(13,opacity,bounds.width-100,4,64); button(12,"X",bounds.width-32,4,26);
     if (tab==PLAY_TAB_LOG) button(14,log_follow ? coop_tr("Auto: On") : coop_play_pref(PLAY_PREF_LOG_FOLLOW) ? coop_tr("Paused") : coop_tr("Auto: Off"),bounds.width-(compact ? 212 : 248),4,70);
     const char* tabs[]={coop_tr("Log"),coop_tr("Items"),coop_tr("Actions"),coop_tr("Quests"),coop_tr("Craft"),coop_tr("Settings")};
     if (!compact) {
-        for (unsigned i=0;i<PLAY_TABS;i++) { int width=(bounds.width-24)/PLAY_TABS; int x=12+(int)i*width;
-            coop_hud_surface(window,HUD_ART_BUTTON,(TigRect){x,39,width-3,28},i==tab); text(tabs[i],x+8,42,width-12,i==tab ? MM_COLOR_GOLD : MM_COLOR_WHITE); }
+        if (tools_available()) {
+            int width=(bounds.width-24)/PLAY_TABS;
+            for (unsigned i=0;i<PLAY_TABS;i++) {
+                TigRect r={12+(int)i*width,39,width-3,28};
+                coop_hud_surface(window,HUD_ART_BUTTON,r,i==tab);
+                centered(window,tabs[i],r,i==tab ? MM_COLOR_GOLD : MM_COLOR_WHITE);
+            }
+        } else centered(window,coop_tr("Playability settings"),(TigRect){12,39,bounds.width-24,28},MM_COLOR_GOLD);
+        if (tab==PLAY_TAB_SETTINGS) {
+            const char* groups[]={coop_tr("General"),coop_tr("Combat"),coop_tr("HUD layout"),coop_tr("Key bindings"),coop_tr("Multiplayer")};
+            unsigned n=coop_campaign_active() ? 5 : 4;
+            int width=(bounds.width-24)/(int)n;
+            for (unsigned i=0;i<n;i++) button(20+i,groups[i],12+(int)i*width,76,width-3);
+        }
         char find[180]; snprintf(find,sizeof(find),"%s%s",search_focus ? "> " : coop_tr("Search: "),query);
         if (tab!=PLAY_TAB_SETTINGS) { box(window,(TigRect){12,76,bounds.width-268,29},search_focus); text(find,18,79,bounds.width-280,MM_COLOR_WHITE); }
         if (tab==PLAY_TAB_LOG) { const char* f[]={coop_tr("All events"),coop_tr("My character"),coop_tr("Combat"),coop_tr("Effects")}; button(1,f[filter],bounds.width-248,76,232); }
@@ -311,7 +396,14 @@ static void refresh(void)
         }
         char value[192]; snprintf(value,sizeof(value),"%s%s",rows[index].marked ? "* " : "",rows[index].name);
         if (compact) {
-            TigRect dot={18,r.y+9,3,3}; tig_window_fill(window,&dot,tig_color_make(176,141,82));
+            int kind=rows[index].kind;
+            unsigned color=kind==PLAY_DEATH ? tig_color_make(211,94,66) : kind==PLAY_EFFECT ? tig_color_make(120,176,203)
+                : kind==PLAY_COMBAT ? tig_color_make(205,163,89) : tig_color_make(137,169,116);
+            TigRect dot={18,r.y+coop_play_line_height()/2,4,4}; tig_window_fill(window,&dot,color);
+            if (i) {
+                TigLine rule={26,r.y-1,bounds.width-18,r.y-1};
+                tig_window_line(window,&rule,tig_color_make(61,50,35));
+            }
             write_at(window,value,(TigRect){27,r.y+3,list_width-21,r.height-5},MM_COLOR_WHITE);
         } else {
             coop_hud_text_fit(value,sizeof(value),list_width-15,coop_play_font(MM_COLOR_WHITE));
@@ -320,6 +412,13 @@ static void refresh(void)
     }
     if (!count) text(tab==PLAY_TAB_LOG ? coop_tr("No matching events yet.") : coop_tr("No matching entries."),18,y,list_width,MM_COLOR_GRAY);
     if (!compact && count) {
+        if (count>shown) {
+            int length=(int)shown*row_height(),thumb=SDL_max(10,length*(int)shown/(int)count);
+            TigRect rail={split()-8,y,3,length};
+            tig_window_fill(window,&rail,tig_color_make(65,53,36));
+            rail.y+=(length-thumb)*(int)first/(int)(count-shown); rail.height=thumb;
+            tig_window_fill(window,&rail,tig_color_make(174,134,74));
+        }
         TigRect inset={split()+3,list_top()-2,bounds.width-split()-15,list_bottom()-list_top()-8};
         tig_window_fill(window,&inset,tig_color_make(24,22,18));
         tig_window_box(window,&inset,tig_color_make(76,61,39));
@@ -332,7 +431,7 @@ static void refresh(void)
         if (tab==PLAY_TAB_ACTIONS) { button(2,coop_tr("Use action"),12,action_y,155); char s[80]; snprintf(s,sizeof(s),coop_tr("Slot %u >"),assign_slot+1); button(3,s,173,action_y,130); button(4,coop_tr("Assign to slot"),309,action_y,165); }
         if (tab==PLAY_TAB_QUESTS) { button(2,coop_tr("Pin / unpin"),12,action_y,150); button(3,coop_tr("Next-step note"),168,action_y,170); button(4,coop_tr("Mark reviewed"),344,action_y,165); button(5,coop_tr("Map"),515,action_y,90); button(6,coop_tr("Journal"),611,action_y,130); }
         if (tab==PLAY_TAB_CRAFT) button(2,coop_tr("Craft selected"),12,action_y,190);
-        if (tab==PLAY_TAB_SETTINGS) { button(2,coop_tr("Change selected"),12,action_y,210); button(3,coop_tr("Reset key bindings"),228,action_y,235); }
+        if (tab==PLAY_TAB_SETTINGS) { if (count && rows[selected].available) button(2,coop_tr("Change selected"),12,action_y,210); if (settings_group==SHORTCUTS) button(3,coop_tr("Reset key bindings"),228,action_y,235); }
         if (tab==PLAY_TAB_LOG) { button(2,coop_tr("Latest"),12,action_y,130); button(3,coop_tr("Export log"),148,action_y,160); }
     }
     if (note_focus) { char n[290]; snprintf(n,sizeof(n),coop_tr("Next step: %s_"),note_edit); text(n,12,bounds.height-33,bounds.width-24,MM_COLOR_GOLD); }
@@ -383,6 +482,7 @@ static void change_setting(void)
         }
         else value=!value;
         good=coop_play_pref_set((unsigned)id,value);
+        if (id==PLAY_PREF_SOLO) draw_link();
     }
     snprintf(feedback,sizeof(feedback),"%s",good ? coop_tr("Setting saved.") : coop_tr("Could not change this setting. Session settings are controlled by the host."));
 }
@@ -397,6 +497,10 @@ static void export_log(void)
 }
 static void activate(unsigned id)
 {
+    if (id>=20 && id<=24 && tab==PLAY_TAB_SETTINGS) {
+        settings_group=id-20; selected=first=0; detail_scroll=0; capturing=-1; *feedback=0;
+        refresh(); return;
+    }
     if (tab==PLAY_TAB_LOG && (id==14 || id==15)) {
         bool follow=id==15 || !log_follow;
         if (coop_play_pref_set(PLAY_PREF_LOG_FOLLOW,follow)) { log_follow=follow; if (follow) first=selected=0; }
@@ -406,12 +510,17 @@ static void activate(unsigned id)
     if (id==13) { int opacity=coop_hud_opacity(window_element); coop_hud_opacity_set(window_element,opacity==25 ? 100 : opacity-25); refresh(); return; }
     if (id==10 || id==11) {
         coop_hud_detach(window_element);
+        if (id==10 && tab!=PLAY_TAB_LOG) {
+            first=selected=count=filter=0; detail_scroll=0; *query=0; *feedback=0;
+            log_follow=coop_play_pref(PLAY_PREF_LOG_FOLLOW)!=0; log_read_end=coop_play_event_end();
+            search_focus=note_focus=false; capturing=-1; text_input(false);
+        }
         if (id==10) { compact=!compact; tab=PLAY_TAB_LOG; coop_hud_log_state(true,compact); }
         else { wide=!wide; TigRect r=bounds; r.width=SDL_min(hrp_iso_window_width_get()-40,wide ? 1120 : 760); coop_hud_store(window_element,&r); }
         tig_window_destroy(window); window=TIG_WINDOW_HANDLE_INVALID; if (create_window()) refresh(); return;
     }
     if (id==1) {
-        first=selected=0;
+        first=selected=count=0; detail_scroll=0;
         if (tab==PLAY_TAB_LOG) filter=(filter+1)%4;
         if (tab==PLAY_TAB_INVENTORY) filter=(filter+1)%5;
         if (tab==PLAY_TAB_QUESTS) recent=!recent;
@@ -451,7 +560,7 @@ static void activate(unsigned id)
 }
 static bool input(TigMessage* msg)
 {
-    if (coop_hud_input(window_element,window,&bounds,msg,bounds.width-(compact ? 144 : 180)-(tab==PLAY_TAB_LOG ? 74 : 0),compact ? 320 : 760,compact ? 2*coop_play_line_height()+44+row_height() : 320,true)) {
+    if (coop_hud_input(window_element,window,&bounds,msg,bounds.width-(compact ? 144 : 180)-(tab==PLAY_TAB_LOG ? 74 : 0),compact ? 320 : 760,compact ? COMPACT_CHROME+row_height() : 320,true)) {
         if (coop_hud_changed(window_element)) refresh(); return true;
     }
     if (msg->type==TIG_MESSAGE_KEYBOARD) {
@@ -466,20 +575,26 @@ static bool input(TigMessage* msg)
             }
             capturing=-1; refresh(); return true;
         }
-        if (key==coop_play_binding_key(5) && player_get_local_pc_obj()) { coop_play_pause_toggle(); refresh(); return true; }
+        if (!compact && key==coop_play_binding_key(5) && tools_available()) { coop_play_pause_toggle(); refresh(); return true; }
         if ((search_focus || note_focus) && (key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_ESCAPE)) {
             if (note_focus && key==SDL_SCANCODE_RETURN) coop_play_note_set(note_edit);
             note_focus=search_focus=false; text_input(false); refresh(); return true;
         }
-        if (key==SDL_SCANCODE_ESCAPE || key==coop_play_binding_key(0) || key==coop_play_binding_key(1)) { closing_key=key; return true; }
+        if (key==SDL_SCANCODE_ESCAPE || key==coop_play_binding_key(0) || (!compact && key==coop_play_binding_key(1))) { closing_key=key; return true; }
         if ((search_focus || note_focus) && key==SDL_SCANCODE_BACKSPACE) {
             char* field=note_focus ? note_edit : query; size_t n=strlen(field); if (n) field[n-1]=0; first=selected=0; refresh(); return true;
         }
+        /* World arrows and Enter still belong to the game with the small log open. */
+        if (compact) return false;
         unsigned previous=selected;
-        if (key==SDL_SCANCODE_UP || key==SDL_SCANCODE_PAGEUP) selected=selected>0 ? selected-1 : 0;
-        if ((key==SDL_SCANCODE_DOWN || key==SDL_SCANCODE_PAGEDOWN) && selected+1<count) selected++;
+        if (key==SDL_SCANCODE_UP && selected) selected--;
+        if (key==SDL_SCANCODE_DOWN && selected+1<count) selected++;
+        if (key==SDL_SCANCODE_PAGEUP) selected=selected>visible() ? selected-visible() : 0;
+        if (key==SDL_SCANCODE_PAGEDOWN && count) selected=SDL_min(selected+visible(),count-1);
+        if (!compact && key==SDL_SCANCODE_HOME) selected=0;
+        if (!compact && key==SDL_SCANCODE_END && count) selected=count-1;
         if (selected!=previous) { detail_scroll=0; log_follow=false; }
-        if (key==SDL_SCANCODE_RETURN && !search_focus && !note_focus) activate(tab==PLAY_TAB_SETTINGS ? 2 : 2);
+        if (key==SDL_SCANCODE_RETURN && !search_focus && !note_focus) activate(2);
         bool handled=key==SDL_SCANCODE_UP || key==SDL_SCANCODE_DOWN || key==SDL_SCANCODE_PAGEUP || key==SDL_SCANCODE_PAGEDOWN || key==SDL_SCANCODE_RETURN;
         if (handled || !compact) refresh();
         return handled || !compact;
@@ -504,9 +619,11 @@ static bool input(TigMessage* msg)
         }
         if (msg->data.mouse.event==TIG_MESSAGE_MOUSE_LEFT_BUTTON_DOWN && !msg->data.mouse.repeat) {
             for (unsigned i=0;i<button_count;i++) if (inside(buttons[i].rect,x,y)) { activate(buttons[i].id); return true; }
-            if (!compact && y>=39 && y<69) {
+            if (!compact && x>=12 && y>=39 && y<69) {
                 unsigned next_tab=(unsigned)SDL_max(0,x-12)/(unsigned)((bounds.width-24)/PLAY_TABS);
-                if (next_tab<PLAY_TABS && (player_get_local_pc_obj() || next_tab==PLAY_TAB_SETTINGS)) {
+                if (next_tab<PLAY_TABS && tools_available()) {
+                    count=0; detail_scroll=0; capturing=-1;
+                    log_follow=coop_play_pref(PLAY_PREF_LOG_FOLLOW)!=0; log_read_end=coop_play_event_end();
                     tab=next_tab; selected=first=filter=0; *query=0; *feedback=0; search_focus=note_focus=false; text_input(false); refresh();
                 }
                 return true;
@@ -515,7 +632,7 @@ static bool input(TigMessage* msg)
             int top=list_top();
             if (y>=top && y<list_bottom() && x<(compact ? bounds.width : split())) {
                 unsigned index=first+(unsigned)(y-top)/(unsigned)row_height();
-                if (index<count) {
+                if (index<count && index<first+visible()) {
                     selected=index; detail_scroll=0; log_follow=false;
                     if (compact) { activate(10); return true; }
                     if (tab==PLAY_TAB_SETTINGS) change_setting(); refresh();
@@ -545,7 +662,7 @@ bool coop_play_control_hint(int x,int y,char* text,size_t size)
 {
     if (window!=TIG_WINDOW_HANDLE_INVALID && inside(bounds,x,y)) {
         int local_x=x-bounds.x,local_y=y-bounds.y;
-        for (unsigned i=0;i<button_count;i++) if (buttons[i].id>=10 && inside(buttons[i].rect,local_x,local_y)) {
+        for (unsigned i=0;i<button_count;i++) if (buttons[i].id>=10 && buttons[i].id<=15 && inside(buttons[i].rect,local_x,local_y)) {
             const char* hint=buttons[i].id==10 ? coop_tr("Combat log view\nSwitch between the compact log and expanded tools.")
                 : buttons[i].id==11 ? coop_tr("Panel width\nChoose the wide or narrow preset. Drag the corner for a custom size.")
                 : buttons[i].id==12 ? coop_tr("Close panel\n[F11], [B] or Escape also closes it.")
@@ -555,17 +672,17 @@ bool coop_play_control_hint(int x,int y,char* text,size_t size)
             snprintf(text,size,"%s",hint); return true;
         }
     }
+    if (coop_play_ui_blocking()) return false;
     if (log_button!=TIG_WINDOW_HANDLE_INVALID && inside(log_button_rect,x,y)) {
         int local=x-log_button_rect.x;
         if (local>=log_button_rect.width-96 && local<log_button_rect.width-60) {
-            snprintf(text,size,"%s",coop_tr("Quick save (F9)\nSave the party now. Keep the newest quick save and two earlier copies; open Quick history in Load campaign to choose an older one.")); return true;
+            snprintf(text,size,"%s",!coop_campaign_active() ? coop_tr("Quick save\nSave the current single-player game in the Auto-Save slot.") : coop_tr("Quick save (F9)\nSave the party now. Keep the newest quick save and two earlier copies; open Quick history in Load campaign to choose an older one.")); return true;
         }
         if (local>=log_button_rect.width-60 && local<log_button_rect.width-24) {
-            snprintf(text,size,"%s",coop_tr("Quick load (F10)\nLoad the host's newest quick save. Every player must agree; declining keeps the current game.")); return true;
+            snprintf(text,size,"%s",!coop_campaign_active() ? coop_tr("Quick load\nLoad your most recent single-player save.") : coop_tr("Quick load (F10)\nLoad the host's newest quick save. Every player must agree; declining keeps the current game.")); return true;
         }
         snprintf(text,size,coop_tr("Combat log: click the journal to show/hide it (F11). Click UI to %s moving/resizing HUD panels. Drag title strips to move; bottom-right grips resize. Each panel has saved transparency in Settings."),coop_hud_editing() ? coop_tr("finish") : coop_tr("start")); return true;
     }
-    if (coop_play_ui_blocking()) return false;
     if (bar!=TIG_WINDOW_HANDLE_INVALID && inside(bar_rect,x,y)) {
         unsigned slot=(unsigned)SDL_min((y-bar_rect.y)/(bar_rect.height/2),1)*6+(unsigned)SDL_min((x-bar_rect.x)/(bar_rect.width/6),5);
         PlayRow row;
@@ -600,8 +717,11 @@ static bool log_button_input(TigMessage* msg)
         if (x>=log_button_rect.width-96 && x<log_button_rect.width-24) {
             bool load=x>=log_button_rect.width-60;
             TigMessage key={.type=TIG_MESSAGE_KEYBOARD};
-            key.data.keyboard.scancode=load ? SDL_SCANCODE_F10 : SDL_SCANCODE_F9;
-            key.data.keyboard.key=load ? SDLK_F10 : SDLK_F9; key.data.keyboard.pressed=true;
+            bool shared=coop_campaign_active();
+            key.data.keyboard.scancode=coop_play_binding_key((shared ? 17 : 15)+(load ? 1 : 0));
+            key.data.keyboard.key=SDL_GetKeyFromScancode(key.data.keyboard.scancode,SDL_KMOD_NONE,false);
+            /* The native save/load handlers run on release, shared requests on press. */
+            key.data.keyboard.pressed=shared;
             tig_message_enqueue(&key);
         } else coop_play_ui_open(PLAY_TAB_LOG);
     }
@@ -610,39 +730,65 @@ static bool log_button_input(TigMessage* msg)
 void coop_play_ui_tick(uint64_t now)
 {
     coop_hud_tick();
-    coop_play_bulk_tick();
+    bool enabled=coop_play_enabled();
+    if (enabled) coop_play_bulk_tick();
+    else {
+        restore_log=true;
+        if (window!=TIG_WINDOW_HANDLE_INVALID && tab!=PLAY_TAB_SETTINGS) {
+            preserve_log_state=true; coop_play_ui_close(); preserve_log_state=false;
+        }
+    }
     if (window!=TIG_WINDOW_HANDLE_INVALID) {
         bool changed=coop_hud_changed(window_element);
-        if (changed || (now-refreshed>=750 && (tab!=PLAY_TAB_LOG || refreshed_log_end!=coop_play_event_end()))) refresh();
+        if (compact) {
+            TigRect target=compact_bounds();
+            if (memcmp(&target,&bounds,sizeof(bounds))) {
+                coop_hud_detach(window_element); tig_window_destroy(window); window=TIG_WINDOW_HANDLE_INVALID;
+                changed=create_window();
+            }
+        }
+        bool due=tab==PLAY_TAB_LOG ? refreshed_log_end!=coop_play_event_end() && now-refreshed>=80 : now-refreshed>=750;
+        if (changed || (due && (tab!=PLAY_TAB_SETTINGS || settings_group==SESSION_OPTIONS))) refresh();
     }
     IntgameMode mode=intgame_mode_get();
-    bool world=player_get_local_pc_obj() && intgame_interface_is_visible() && !mainmenu_ui_is_active() && !coop_lobby_is_open()
+    bool world=enabled && player_get_local_pc_obj() && intgame_interface_is_visible() && !mainmenu_ui_is_active() && !coop_lobby_is_open()
         && (mode==INTGAME_MODE_MAIN || mode==INTGAME_MODE_SPELL || mode==INTGAME_MODE_SKILL || mode==INTGAME_MODE_ITEM);
-    if (world && restore_log) { restore_log=false; if (coop_hud_log_visible() && window==TIG_WINDOW_HANDLE_INVALID) coop_play_ui_open(PLAY_TAB_LOG); }
+    if (world && restore_log && window==TIG_WINDOW_HANDLE_INVALID) {
+        restore_log=false;
+        if (coop_hud_log_visible()) coop_play_ui_open(PLAY_TAB_LOG);
+    }
+    if (!world && window!=TIG_WINDOW_HANDLE_INVALID && compact && enabled) {
+        preserve_log_state=true; coop_play_ui_close(); preserve_log_state=false;
+        restore_log=true;
+    }
     if (!world) { if (log_button!=TIG_WINDOW_HANDLE_INVALID) { coop_hud_detach(HUD_LOG_BUTTON); tig_window_destroy(log_button); } log_button=TIG_WINDOW_HANDLE_INVALID; }
     else {
-        TigRect actions=action_defaults();
-        int x=SDL_min(hrp_iso_window_width_get()-162,SDL_max(hrp_iso_window_width_get()/2+410,actions.x+actions.width+12));
-        TigRect r=coop_hud_rect(HUD_LOG_BUTTON,(TigRect){x,hrp_iso_window_height_get()-244,156,44},148,36);
+        TigRect r=strip_bounds();
         if (log_button!=TIG_WINDOW_HANDLE_INVALID && memcmp(&r,&log_button_rect,sizeof(r))) { coop_hud_detach(HUD_LOG_BUTTON); tig_window_destroy(log_button); log_button=TIG_WINDOW_HANDLE_INVALID; }
         bool created=log_button==TIG_WINDOW_HANDLE_INVALID;
         if (created) { TigWindowData d={.flags=TIG_WINDOW_MESSAGE_FILTER,.rect=r,.message_filter=log_button_input}; if (tig_window_create(&d,&log_button)==TIG_OK) { log_button_rect=r; coop_hud_attach(HUD_LOG_BUTTON,log_button); } }
         static bool was_open,was_editing;
+        static int was_hover;
+        int hover=0;
+        TigMouseState mouse;
+        if (!coop_play_ui_blocking() && tig_mouse_get_state(&mouse)==TIG_OK && inside(r,mouse.x,mouse.y)) {
+            int local=mouse.x-r.x;
+            hover=local<r.width-96 ? 1 : local<r.width-60 ? 2 : local<r.width-24 ? 3 : 4;
+        }
         bool open=window!=TIG_WINDOW_HANDLE_INVALID && tab==PLAY_TAB_LOG;
-        if (log_button!=TIG_WINDOW_HANDLE_INVALID && (created || coop_hud_changed(HUD_LOG_BUTTON) || was_open!=open || was_editing!=coop_hud_editing())) {
+        if (log_button!=TIG_WINDOW_HANDLE_INVALID && (created || coop_hud_changed(HUD_LOG_BUTTON) || was_hover!=hover || was_open!=open || was_editing!=coop_hud_editing())) {
             box(log_button,(TigRect){0,0,r.width,r.height},open);
             int size=SDL_min(r.height-4,r.width-100);
-            coop_hud_icon(log_button,(TigRect){2,(r.height-size)/2,size,size},open);
+            coop_hud_icon(log_button,(TigRect){(r.width-96-size)/2,(r.height-size)/2,size,size},open || hover==1);
             for (unsigned i=0;i<2;i++) {
                 TigRect button={r.width-96+(int)i*36,4,34,r.height-8};
-                coop_hud_surface(log_button,HUD_ART_BUTTON,button,false);
+                coop_hud_surface(log_button,HUD_ART_BUTTON,button,hover==2+(int)i);
                 int icon_size=SDL_min(button.width-2,button.height-2);
                 coop_hud_art(log_button,i ? HUD_ART_QUICK_LOAD : HUD_ART_QUICK_SAVE,
                     (TigRect){button.x+(button.width-icon_size)/2,button.y+(button.height-icon_size)/2,icon_size,icon_size});
             }
-            TigRect control={r.width-23,(r.height-18)/2,22,20};
-            tig_font_push(coop_play_chrome_font(MM_COLOR_GOLD));
-            tig_window_text_write(log_button,coop_hud_editing() ? coop_tr("OK") : coop_tr("UI"),&control); tig_font_pop();
+            centered(log_button,coop_hud_editing() ? coop_tr("OK") : coop_tr("UI"),(TigRect){r.width-25,0,25,r.height},hover==4 ? MM_COLOR_WHITE : MM_COLOR_GOLD);
+            was_hover=hover;
             coop_hud_handles(HUD_LOG_BUTTON,log_button,&r,r.width-25,false);
             was_open=open; was_editing=coop_hud_editing();
         }
@@ -691,11 +837,13 @@ void coop_play_ui_tick(uint64_t now)
           coop_hud_handles(HUD_ACTIONS,bar,&r,r.width-20,false);
         }
     }
-    unsigned pins=0; for (unsigned i=0;i<5;i++) if (coop_play_pin_at(i)) pins++;
+    unsigned pins=0; if (world) for (unsigned i=0;i<5;i++) if (coop_play_pin_at(i)) pins++;
     if (!world || (!pins && !*coop_play_note())) { if (tracker!=TIG_WINDOW_HANDLE_INVALID) { coop_hud_detach(HUD_QUESTS); tig_window_destroy(tracker); } tracker=TIG_WINDOW_HANDLE_INVALID; }
     else {
         int margin=combat_turn_based_is_active() ? 194 : 166;
         int line=coop_play_line_height(),maximum=hrp_iso_window_height_get()-margin-122-(coop_play_pref(PLAY_PREF_BAR) ? 2*(line+8)+4 : 0);
+        if (window!=TIG_WINDOW_HANDLE_INVALID && compact && bounds.x+bounds.width>hrp_iso_window_width_get()-278 && bounds.y>=185)
+            maximum=SDL_min(maximum,bounds.y-125);
         int lines=(int)pins*(line*2+6)+(*coop_play_note() ? line*2+6 : 0)+line+24>maximum ? 1 : 2;
         int height=(int)pins*(line*lines+6)+(*coop_play_note() ? line*lines+6 : 0)+line+24;
         if (!pins && *coop_play_note()) height=coop_hud_card_height(coop_tr("Objectives"),coop_play_note(),270);
@@ -734,6 +882,5 @@ void coop_play_settings_link(bool show)
     TigWindowData d={.flags=TIG_WINDOW_MESSAGE_FILTER|TIG_WINDOW_ALWAYS_ON_TOP,.rect=r,.message_filter=settings_link_input,.background_color=tig_color_make(22,20,16)};
     if (tig_window_create(&d,&settings_link)!=TIG_OK) { settings_link=TIG_WINDOW_HANDLE_INVALID; return; }
     settings_link_rect=r;
-    box(settings_link,(TigRect){0,0,r.width,r.height},true);
-    write_at(settings_link,coop_tr("Playability settings: text, controls, combat and labels"),(TigRect){8,5,r.width-16,28},MM_COLOR_GOLD);
+    draw_link();
 }

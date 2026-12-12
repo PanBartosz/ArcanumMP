@@ -1926,7 +1926,7 @@ bool wmap_ui_teleport(int64_t loc)
 // 0x5618B0
 bool wmap_ui_message_filter(TigMessage* msg)
 {
-    if (msg->type==TIG_MESSAGE_KEYBOARD && msg->data.keyboard.scancode==coop_play_binding_key(3) && !wmap_ui_textedit_focused) {
+    if (coop_campaign_active() && msg->type==TIG_MESSAGE_KEYBOARD && msg->data.keyboard.scancode==coop_play_binding_key(3) && !wmap_ui_textedit_focused) {
         if (msg->data.keyboard.pressed && wmap_ui_mode!=WMAP_UI_MODE_CONTINENT) {
             TigMouseState mouse; TigRect canvas={0,0,800,600};
             hrp_apply(&canvas,GRAVITY_CENTER_HORIZONTAL|GRAVITY_CENTER_VERTICAL);

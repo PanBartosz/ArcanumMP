@@ -10,10 +10,13 @@ enum { PLAY_PAUSE_ENEMY = 1, PLAY_PAUSE_CRITICAL = 2, PLAY_PAUSE_DOWN = 4, PLAY_
 enum { PLAY_PREF_TEXT, PLAY_PREF_CONTRAST, PLAY_PREF_LABELS, PLAY_PREF_EMPTY,
     PLAY_PREF_SYMBOLS, PLAY_PREF_PREVIEW, PLAY_PREF_BAR, PLAY_PREF_TIP_DELAY,
     PLAY_PREF_AUTOPAUSE, PLAY_PREF_AUTOSAVE_MINUTES, PLAY_PREF_AUTOSAVE_TRAVEL, PLAY_PREF_TURN_RADIUS, PLAY_PREF_CRIT_SHAKE, PLAY_PREF_MUTE_SPELL_LOOPS,
-    PLAY_PREF_LOG_FOLLOW, PLAY_PREF_SHARED_NEARBY, PLAY_PREF_COUNT };
+    PLAY_PREF_LOG_FOLLOW, PLAY_PREF_SHARED_NEARBY, PLAY_PREF_SOLO, PLAY_PREF_COUNT };
 enum { PLAY_TAB_LOG, PLAY_TAB_INVENTORY, PLAY_TAB_ACTIONS, PLAY_TAB_QUESTS,
     PLAY_TAB_CRAFT, PLAY_TAB_SETTINGS, PLAY_TABS };
 
+/* Presentation only. Enabling local tools never starts a session or
+ * changes authority, player ownership, save format or network policy. */
+bool coop_play_enabled(void);
 int coop_play_pref(unsigned index);
 bool coop_play_spell_sound_muted(const char* path, int loops);
 bool coop_play_pref_set(unsigned index, int value);
